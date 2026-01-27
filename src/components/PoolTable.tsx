@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useRef, useEffect, useState, useCallback } from 'react';
-import { Ball, TABLE_WIDTH, TABLE_HEIGHT, BALL_RADIUS, POCKETS, POCKET_RADIUS, CUSHION_WIDTH } from '@/lib/physics';
+import { Ball, TABLE_WIDTH, TABLE_HEIGHT, BALL_RADIUS, POCKETS, POCKET_RADIUS, CUSHION_WIDTH, POCKET_JAWS, POCKET_JAW_RADIUS } from '@/lib/physics';
 
 interface PoolTableProps {
     balls: Ball[];
@@ -59,9 +59,10 @@ export default function PoolTable({ balls, onShoot, onPowerChange, canShoot, cur
         ctx.fillStyle = feltGradient;
         ctx.fillRect(CUSHION_WIDTH, CUSHION_WIDTH, TABLE_WIDTH, TABLE_HEIGHT);
 
-        // Draw pocket holes
-        ctx.fillStyle = '#000000';
-        POCKETS.forEach(pocket => {
+        // Draw pocket holes with jaw details
+        POCKETS.forEach((pocket, index) => {
+            // Main pocket hole (dark center)
+            ctx.fillStyle = '#000000';
             ctx.beginPath();
             ctx.arc(
                 pocket.x + offsetX,
@@ -72,10 +73,30 @@ export default function PoolTable({ balls, onShoot, onPowerChange, canShoot, cur
             );
             ctx.fill();
 
-            // Pocket rim
+            // Pocket rim (subtle border)
             ctx.strokeStyle = '#1a1a1a';
-            ctx.lineWidth = 3;
+            ctx.lineWidth = 2;
             ctx.stroke();
+
+            // Draw jaw points (the rounded corners of pocket)
+            const jaws = POCKET_JAWS[index];
+            ctx.fillStyle = '#2a2a2a'; // Slightly lighter than pocket hole
+            jaws.forEach(jaw => {
+                ctx.beginPath();
+                ctx.arc(
+                    jaw.x + offsetX,
+                    jaw.y + offsetY,
+                    POCKET_JAW_RADIUS,
+                    0,
+                    Math.PI * 2
+                );
+                ctx.fill();
+
+                // Highlight edge of jaw for visibility
+                ctx.strokeStyle = '#3a3a3a';
+                ctx.lineWidth = 1;
+                ctx.stroke();
+            });
         });
 
         // Diamond markers on the rails
@@ -257,15 +278,48 @@ export default function PoolTable({ balls, onShoot, onPowerChange, canShoot, cur
             ctx.stroke();
 
             // Calculate target ball's predicted direction after hit
+            // Using EXACT same calculation as physics.ts (lines 345-385)
             const targetBallX = hitBall.x + offsetX;
             const targetBallY = hitBall.y + offsetY;
 
-            // Direction from hit position to target ball center
+            // Collision normal: vector from cue ball center to target ball center (same as physics.ts)
+            // In physics.ts: dx = balls[j].x - balls[i].x, where balls[j] is target, balls[i] is cue
+            // hitResult.hitX/Y is cue ball center position at collision time
             const dx = hitBall.x - hitResult.hitX;
             const dy = hitBall.y - hitResult.hitY;
             const dist = Math.sqrt(dx * dx + dy * dy);
-            const normX = dx / dist;
-            const normY = dy / dist;
+            const nx = dx / dist;
+            const ny = dy / dist;
+
+            // Calculate cue ball velocity at impact
+            const cueBall = getCueBall();
+            const currentPower = externalPower ?? power;
+            const velocity = currentPower * 25; // Same as shootBall in physics.ts
+            const squirt = spin ? -spin.x * 0.05 : 0;
+            const shotAngle = aimAngle + squirt;
+            const cueVx = Math.cos(shotAngle) * velocity;
+            const cueVy = Math.sin(shotAngle) * velocity;
+
+            // Target ball velocity is 0 before collision
+            // Relative velocity (physics.ts line 364-366)
+            const dvx = cueVx - 0;
+            const dvy = cueVy - 0;
+            const dvn = dvx * nx + dvy * ny;
+
+            // Apply impulse to target ball (physics.ts line 380-383)
+            // RESTITUTION = 0.9
+            const RESTITUTION = 0.9;
+            const impulse = dvn * RESTITUTION;
+            const spinThrow = (spin?.x || 0) * 0.3;
+
+            // Target ball velocity after collision
+            let targetVx = impulse * nx + spinThrow * ny;
+            let targetVy = impulse * ny - spinThrow * nx;
+
+            // Normalize for direction
+            const targetSpeed = Math.sqrt(targetVx * targetVx + targetVy * targetVy);
+            const normX = targetVx / targetSpeed;
+            const normY = targetVy / targetSpeed;
 
             // Draw predicted trajectory of target ball
             const trajectoryLength = 80;

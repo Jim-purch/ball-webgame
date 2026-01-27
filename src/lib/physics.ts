@@ -22,6 +22,38 @@ export const POCKETS = [
     { x: TABLE_WIDTH, y: TABLE_HEIGHT },
 ];
 
+// Pocket jaw/corner configuration for realistic ball interactions
+export const POCKET_JAW_RADIUS = 4; // Reduced: smaller jaw corners for less interference
+export const POCKET_CUT_DEPTH = 3; // Reduced: jaws further from pocket center
+
+// Calculate jaw points for each pocket (rounded corner positions)
+// Each pocket has two jaw points where balls can realistically bounce
+export const POCKET_JAWS = POCKETS.map((pocket, index) => {
+    const isSidePocket = index === 1 || index === 4; // Middle pockets
+    const isTop = pocket.y === 0;
+    const isLeft = pocket.x === 0;
+    const isRight = pocket.x === TABLE_WIDTH;
+
+    // Jaw offset from pocket center - push jaws further out
+    const jawOffset = POCKET_RADIUS + POCKET_JAW_RADIUS * 0.5;
+
+    if (isSidePocket) {
+        // Side pockets have jaws on left and right
+        return [
+            { x: pocket.x - jawOffset, y: pocket.y + (isTop ? POCKET_CUT_DEPTH : -POCKET_CUT_DEPTH) },
+            { x: pocket.x + jawOffset, y: pocket.y + (isTop ? POCKET_CUT_DEPTH : -POCKET_CUT_DEPTH) }
+        ];
+    } else {
+        // Corner pockets have jaws at 45-degree angles
+        const xDir = isLeft ? 1 : -1;
+        const yDir = isTop ? 1 : -1;
+        return [
+            { x: pocket.x + xDir * POCKET_CUT_DEPTH, y: pocket.y + jawOffset * yDir },
+            { x: pocket.x + jawOffset * xDir, y: pocket.y + yDir * POCKET_CUT_DEPTH }
+        ];
+    }
+});
+
 export type Ball = {
     id: number;
     x: number;
@@ -373,7 +405,73 @@ export function updatePhysics(balls: Ball[]): PhysicsResult {
         }
     }
 
-    // Check for pocketing
+    // Pocket jaw collision detection (before pocketing check)
+    // Balls can bounce off the rounded corners of pockets, but NOT when heading into pocket
+    balls = balls.map(ball => {
+        if (ball.pocketed) return ball;
+
+        // Skip if ball has very low velocity (avoid jittering)
+        const speed = Math.sqrt(ball.vx * ball.vx + ball.vy * ball.vy);
+        if (speed < MIN_VELOCITY * 2) return ball;
+
+        for (let pocketIndex = 0; pocketIndex < POCKETS.length; pocketIndex++) {
+            const pocket = POCKETS[pocketIndex];
+            const jaws = POCKET_JAWS[pocketIndex];
+
+            // Check if ball is heading towards pocket center
+            const toPocketX = pocket.x - ball.x;
+            const toPocketY = pocket.y - ball.y;
+            const distToPocket = Math.sqrt(toPocketX * toPocketX + toPocketY * toPocketY);
+
+            // Normalize velocity and direction to pocket
+            const velNormX = ball.vx / speed;
+            const velNormY = ball.vy / speed;
+            const pocketNormX = toPocketX / distToPocket;
+            const pocketNormY = toPocketY / distToPocket;
+
+            // Dot product: positive means heading towards pocket
+            const headingToPocket = velNormX * pocketNormX + velNormY * pocketNormY;
+
+            // If ball is near pocket and generally heading towards it, skip jaw collision
+            // This allows balls to enter pockets normally from various angles
+            if (distToPocket < POCKET_RADIUS * 2.5 && headingToPocket > 0.1) {
+                continue; // Skip jaw collision for this pocket
+            }
+
+            for (const jaw of jaws) {
+                const dx = ball.x - jaw.x;
+                const dy = ball.y - jaw.y;
+                const dist = Math.sqrt(dx * dx + dy * dy);
+                const collisionDist = BALL_RADIUS + POCKET_JAW_RADIUS;
+
+                if (dist < collisionDist && dist > 0) {
+                    // Collision with jaw - calculate bounce
+                    const nx = dx / dist;
+                    const ny = dy / dist;
+
+                    // Check if ball is moving towards the jaw
+                    const dotProduct = ball.vx * (-nx) + ball.vy * (-ny);
+                    if (dotProduct > 0) {
+                        // Reflect velocity
+                        const newVx = ball.vx - 2 * dotProduct * (-nx) * RESTITUTION * 0.7;
+                        const newVy = ball.vy - 2 * dotProduct * (-ny) * RESTITUTION * 0.7;
+
+                        // Push ball out of collision
+                        const overlap = collisionDist - dist;
+                        const newX = ball.x + nx * overlap;
+                        const newY = ball.y + ny * overlap;
+
+                        railContact = true;
+                        return { ...ball, x: newX, y: newY, vx: newVx, vy: newVy };
+                    }
+                }
+            }
+        }
+
+        return ball;
+    });
+
+    // Check for pocketing (ball center enters pocket area)
     balls = balls.map(ball => {
         if (ball.pocketed) return ball;
 
@@ -382,6 +480,7 @@ export function updatePhysics(balls: Ball[]): PhysicsResult {
             const dy = ball.y - pocket.y;
             const dist = Math.sqrt(dx * dx + dy * dy);
 
+            // Ball is pocketed when its center is within pocket radius
             if (dist < POCKET_RADIUS) {
                 pocketedBalls.push(ball);
                 return { ...ball, pocketed: true, vx: 0, vy: 0, spinX: 0, spinY: 0 };

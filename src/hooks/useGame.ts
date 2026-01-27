@@ -263,23 +263,39 @@ export function useGame({
         }
 
         // Determine if player keeps turn
-        let validPocket = false;
+        let keepTurn = false;
 
         if (gameType === 'eight-ball') {
             if (!playerType) {
-                validPocket = pocketedBalls.some(b => b.type !== 'cue' && b.type !== 'eight');
+                // Before ball type assignment
+                // Valid pocket = any non-cue, non-8 ball
+                const validPocket = pocketedBalls.some(b => b.type !== 'cue' && b.type !== 'eight');
+
+                if (isBreak) {
+                    // Break shot: keep turn if no foul (Chinese 8-ball rules)
+                    // Even without pocketing, player continues if no foul
+                    keepTurn = !isFoul;
+                } else {
+                    // After break but before type assignment
+                    keepTurn = validPocket && !isFoul;
+                }
             } else {
+                // After ball type assignment
                 const targetType = playerType === 'solids' ? 'solid' : 'stripe';
-                validPocket = pocketedBalls.some(b => b.type === targetType);
+                const validPocket = pocketedBalls.some(b => b.type === targetType);
+                keepTurn = validPocket && !isFoul;
             }
         } else if (gameType === 'nine-ball') {
-            validPocket = pocketedBalls.some(b => b.type !== 'cue');
+            const validPocket = pocketedBalls.some(b => b.type !== 'cue');
+            keepTurn = validPocket && !isFoul;
         } else {
-            validPocket = pocketedBalls.some(b => b.type !== 'cue');
+            // Snooker
+            const validPocket = pocketedBalls.some(b => b.type !== 'cue');
+            keepTurn = validPocket && !isFoul;
         }
 
-        // Switch turns if foul, no valid pocket, or during break with no pockets
-        if (isFoul || !validPocket) {
+        // Switch turns if player doesn't keep turn
+        if (!keepTurn) {
             setCurrentPlayer(prev => prev === 1 ? 2 : 1);
         }
 
