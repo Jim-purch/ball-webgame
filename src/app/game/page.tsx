@@ -10,6 +10,8 @@ import GameMenu from '@/components/GameMenu';
 import WinnerModal from '@/components/WinnerModal';
 import Scoreboard from '@/components/Scoreboard';
 import SpinControl from '@/components/SpinControl';
+import { RuleSelector } from '@/components/RuleSelector';
+import { RuleSet, getDefaultRuleSet } from '@/lib/rules';
 
 // Dynamically import PoolTable to avoid SSR issues with canvas
 const PoolTable = dynamic(() => import('@/components/PoolTable'), {
@@ -32,6 +34,17 @@ function GameContent() {
     const [power, setPower] = useState(0.5);
     const [spin, setSpin] = useState({ x: 0, y: 0 });
 
+    // Rule configuration state
+    const [ruleSet, setRuleSet] = useState<RuleSet | null>(null);
+    const [isConfiguring, setIsConfiguring] = useState(true);
+
+    // Initialize default rules on mount to avoid hydration mismatch
+    useEffect(() => {
+        if (!ruleSet) {
+            setRuleSet(getDefaultRuleSet(gameType));
+        }
+    }, [gameType, ruleSet]);
+
     const {
         balls,
         currentPlayer,
@@ -53,6 +66,7 @@ function GameContent() {
         gameType,
         mode,
         aiDifficulty: 'medium',
+        ruleSet: ruleSet || undefined,
     });
 
     const handleShoot = (angle: number, shotPower: number) => {
@@ -139,6 +153,32 @@ function GameContent() {
                     </span>
                 </div>
             </div>
+
+            {/* Rule Selection Overlay */}
+            {isConfiguring && ruleSet && (
+                <div className="fixed inset-0 z-50 bg-black/80 flex flex-col items-center justify-center p-4">
+                    <div className="mb-6 text-2xl font-bold text-white">
+                        {gameTypeNames[gameType]} - 选择规则
+                    </div>
+
+                    <RuleSelector
+                        gameType={gameType}
+                        currentRuleSetId={ruleSet.id}
+                        onSelect={(newRuleSet) => setRuleSet(newRuleSet)}
+                    />
+
+                    <button
+                        onClick={() => setIsConfiguring(false)}
+                        className="mt-8 px-8 py-3 bg-green-600 hover:bg-green-500 text-white font-bold rounded-full text-lg shadow-lg hover:shadow-xl transition-all transform hover:scale-105"
+                    >
+                        开始游戏
+                    </button>
+
+                    <div className="mt-4 text-gray-400 text-sm">
+                        选择适合您的规则变体
+                    </div>
+                </div>
+            )}
 
             {/* Player Info Row */}
             <div className="w-full max-w-[900px] flex justify-between mb-4">

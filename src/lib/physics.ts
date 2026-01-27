@@ -69,6 +69,21 @@ export function getDZoneBounds(gameType: GameType) {
     };
 }
 
+export function getKitchenBounds(gameType: GameType) {
+    const dims = getTableDimensions(gameType);
+    // Head string is typically at the second diamond (1/4 of table length)
+    // For 8-ball/9-ball standard tables
+    const headStringX = dims.width * 0.25;
+
+    return {
+        headStringX,
+        // Check if a point is within the kitchen (behind head string)
+        isInKitchen: (x: number, y: number) => {
+            return x <= headStringX;
+        }
+    };
+}
+
 // Physics constants
 const FRICTION = 0.985;
 const MIN_VELOCITY = 0.1;
@@ -415,6 +430,8 @@ export function updatePhysics(balls: Ball[], gameType: GameType = 'eight-ball'):
     let railContact = false;
     const cueBall = balls.find(b => b.type === 'cue' && !b.pocketed) || null;
     const cueBallWasMoving = cueBall && (Math.abs(cueBall.vx) > MIN_VELOCITY || Math.abs(cueBall.vy) > MIN_VELOCITY);
+
+
 
     // Update positions
     balls = balls.map(ball => {

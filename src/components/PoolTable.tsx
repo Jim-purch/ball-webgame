@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useRef, useEffect, useState, useCallback } from 'react';
-import { Ball, CUSHION_WIDTH, getTableDimensions, getDZoneBounds, GameType } from '@/lib/physics';
+import { Ball, CUSHION_WIDTH, getTableDimensions, getDZoneBounds, getKitchenBounds, GameType } from '@/lib/physics';
 
 interface PoolTableProps {
     balls: Ball[];
@@ -13,7 +13,7 @@ interface PoolTableProps {
     spin?: { x: number; y: number };
     power?: number;
     gameType?: GameType;
-    ballInHand?: 'full' | 'd-zone' | null;
+    ballInHand?: 'full' | 'd-zone' | 'kitchen' | null;
     onPlaceCueBall?: (x: number, y: number) => boolean;
     validTargetBalls?: number[];
 }
@@ -125,6 +125,23 @@ export default function PoolTable({
                 ctx.closePath();
                 ctx.fill();
             }
+        }
+
+        // Draw Head String/Kitchen for 8-ball/9-ball if in kitchen mode
+        if ((gameType === 'eight-ball' || gameType === 'nine-ball') && ballInHand === 'kitchen') {
+            const kitchen = getKitchenBounds(gameType);
+
+            // Draw head string line
+            ctx.strokeStyle = 'rgba(255, 255, 255, 0.5)';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.moveTo(kitchen.headStringX + offsetX, offsetY);
+            ctx.lineTo(kitchen.headStringX + offsetX, tableHeight + offsetY);
+            ctx.stroke();
+
+            // Highlight kitchen area
+            ctx.fillStyle = 'rgba(255, 255, 100, 0.1)';
+            ctx.fillRect(offsetX, offsetY, kitchen.headStringX, tableHeight);
         }
 
         // Dynamic pocket positions based on table size
@@ -724,7 +741,8 @@ export default function PoolTable({
             {ballInHand && (
                 <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
                     <div className="bg-yellow-500/90 text-black px-4 py-2 rounded-lg font-semibold shadow-lg">
-                        {ballInHand === 'd-zone' ? '点击D区内放置白球' : '点击球台任意位置放置白球'}
+                        {ballInHand === 'd-zone' ? '点击D区内放置白球' :
+                            ballInHand === 'kitchen' ? '点击开球区(线后)放置白球' : '点击球台任意位置放置白球'}
                     </div>
                 </div>
             )}

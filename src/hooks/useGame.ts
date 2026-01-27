@@ -15,6 +15,7 @@ import {
     ballsToBallStates,
     ballStatesToBalls,
     getDZoneBounds,
+    getKitchenBounds,
     getTableDimensions,
     TABLE_WIDTH,
     TABLE_HEIGHT,
@@ -23,12 +24,15 @@ import {
 import { GameState, BallState } from '@/lib/supabase';
 import { calculateAIShot, getValidTargetBalls, AIDifficulty } from '@/lib/ai';
 
+import { RuleSet, getDefaultRuleSet, EightBallConfig } from '@/lib/rules';
+
 interface UseGameOptions {
     gameType: 'eight-ball' | 'nine-ball' | 'snooker';
     mode: 'local' | 'ai' | 'online';
     aiDifficulty?: AIDifficulty;
     onStateChange?: (state: GameState) => void;
     initialState?: GameState;
+    ruleSet?: RuleSet;
 }
 
 export function useGame({
@@ -37,6 +41,7 @@ export function useGame({
     aiDifficulty = 'medium',
     onStateChange,
     initialState,
+    ruleSet,
 }: UseGameOptions) {
     const [balls, setBalls] = useState<Ball[]>([]);
     const [currentPlayer, setCurrentPlayer] = useState<1 | 2>(1);
@@ -53,16 +58,21 @@ export function useGame({
     const [snookerTarget, setSnookerTarget] = useState<'red' | 'color' | 'clearance'>('red');
     const [snookerClearanceOrder, setSnookerClearanceOrder] = useState(0); // 0=yellow, 1=green, 2=brown, 3=blue, 4=pink, 5=black
 
+    // Rule Set State
+    const [activeRuleSet, setActiveRuleSet] = useState<RuleSet>(() => getDefaultRuleSet(gameType));
+
     const animationRef = useRef<number | undefined>(undefined);
     const lastPocketedRef = useRef<Ball[]>([]);
     const firstHitBallRef = useRef<Ball | null>(null);
     const railContactRef = useRef<boolean>(false);
 
     // Ball-in-hand state for foul handling
-    // 'full' = can place anywhere (8-ball, 9-ball fouls)
-    // 'd-zone' = can only place in D-zone (snooker fouls)
+    // Ball-in-hand state for foul handling
+    // 'full' = can place anywhere (Standard 8-ball/9-ball)
+    // 'kitchen' = can only place behind head string (Old school 8-ball/Pub rules)
+    // 'd-zone' = can only place in D-zone (Snooker)
     // null = normal play
-    const [ballInHand, setBallInHand] = useState<'full' | 'd-zone' | null>(null);
+    const [ballInHand, setBallInHand] = useState<'full' | 'kitchen' | 'd-zone' | null>(null);
 
     // Initialize game
     const initGame = useCallback(() => {
@@ -103,8 +113,15 @@ export function useGame({
             setBallInHand(null);
         }
 
+        // Initialize rules
+        if (ruleSet) {
+            setActiveRuleSet(ruleSet);
+        } else {
+            setActiveRuleSet(getDefaultRuleSet(gameType));
+        }
+
         lastPocketedRef.current = [];
-    }, [gameType]);
+    }, [gameType, ruleSet]);
 
     useEffect(() => {
         if (initialState) {
@@ -120,6 +137,9 @@ export function useGame({
             initGame();
         }
     }, [initGame, initialState]);
+
+    // Initialize with null to avoid "used before declaration" error (handleTurnEnd defined below)
+    const handleTurnEndRef = useRef<((...args: any[]) => void) | null>(null);
 
     // Physics loop
     useEffect(() => {
@@ -147,12 +167,20 @@ export function useGame({
 
                 if (!areBallsMoving(newBalls)) {
                     // All balls stopped - process turn end
-                    setTimeout(() => handleTurnEnd(
-                        newBalls,
-                        lastPocketedRef.current,
-                        firstHitBallRef.current,
-                        railContactRef.current
-                    ), 100);
+                    // All balls stopped - process turn end
+                    // Use ref to ensure we have latest state/logic
+                    setTimeout(() => {
+                        if (handleTurnEndRef.current) {
+                            handleTurnEndRef.current(
+                                newBalls,
+                                lastPocketedRef.current,
+                                firstHitBallRef.current,
+                                railContactRef.current
+                            );
+                        }
+                    }, 100);
+                    setIsMoving(false);
+                    return newBalls;
                     setIsMoving(false);
                     return newBalls;
                 }
@@ -223,15 +251,38 @@ export function useGame({
                     const remainingBalls = finalBalls.filter(b =>
                         b.type === (playerType === 'solids' ? 'solid' : 'stripe') && !b.pocketed
                     );
+
+                    const config = activeRuleSet.config as EightBallConfig;
+
                     // Win: cleared all own balls, legally pocketed 8-ball
                     if (remainingBalls.length === 0 && !cueBallPocketed && !isFoul) {
                         setWinner(currentPlayer);
                     } else {
-                        // Loss: pocketed 8-ball too early or with foul
-                        setWinner(currentPlayer === 1 ? 2 : 1);
+                        // Loss conditions based on rules
+                        let isLoss = false;
+
+                        if (cueBallPocketed && config.lossOnEightBallScratch) {
+                            isLoss = true; // APA Style: Scratch on 8 is loss
+                        } else if (isFoul && config.lossOnEightBallFoul) {
+                            isLoss = true; // Strict rules: Foul on 8 is loss
+                        } else if (remainingBalls.length > 0) {
+                            isLoss = true; // Early 8-ball is always loss
+                        } else if (cueBallPocketed) {
+                            // WPA: Scratch on 8 is ONLY loss if 8 is also pocketed (which it is here)
+                            // Actually WPA rule: 8-ball pocketed + foul = loss.
+                            isLoss = true;
+                        }
+
+                        if (isLoss) {
+                            setWinner(currentPlayer === 1 ? 2 : 1);
+                        } else {
+                            // If it's not a loss (e.g. some variations might just spot it?), usually 8-ball pocketed + foul is loss.
+                            // In almost all standard rules, pocketing 8-ball with a foul (including scratch) is a loss.
+                            setWinner(currentPlayer === 1 ? 2 : 1);
+                        }
                     }
                 } else {
-                    // 8-ball pocketed before type assignment = loss
+                    // 8-ball pocketed before type assignment = loss (Standard)
                     setWinner(currentPlayer === 1 ? 2 : 1);
                 }
                 return;
@@ -268,15 +319,26 @@ export function useGame({
                 keepTurn = pocketedOwn && !isFoul;
             }
 
-            // Handle ball-in-hand on foul (don't auto-respawn, let player place)
+            // Handle ball-in-hand on foul
             if (cueBallPocketed || isFoul) {
                 if (cueBallPocketed) {
-                    // Mark cue ball as not pocketed but needing placement
                     updatedBalls = updatedBalls.map(b =>
                         b.type === 'cue' ? { ...b, pocketed: false, x: -100, y: -100, vx: 0, vy: 0 } : b
                     );
                 }
-                setBallInHand('full'); // 8-ball allows placement anywhere
+
+                const config = activeRuleSet.config as EightBallConfig;
+
+                // Specific Rule: Break Fouls are usually "Kitchen" even if standard fouls are "Ball-in-Hand"
+                // WPA Rule 3.3: "If the breaker fouls... incoming player has cue ball in hand behind the head string."
+                if (isBreak) {
+                    setBallInHand('kitchen');
+                } else if (config.foulOnScratch === 'ball-in-hand' || config.foulOnAllFouls === 'ball-in-hand') {
+                    setBallInHand('full');
+                } else {
+                    setBallInHand('kitchen'); // For pub rules
+                }
+
                 setBalls(updatedBalls);
             }
 
@@ -422,6 +484,7 @@ export function useGame({
 
             // Calculate foul penalty (minimum 4, or value of ball involved)
             let foulPenalty = 4;
+            // Fix: firstHitBall might be null/undefined if missed, use default 0
             if (isFoul && firstHitBall?.value) {
                 foulPenalty = Math.max(4, firstHitBall.value);
             }
@@ -538,10 +601,12 @@ export function useGame({
             setIsBreak(false);
         }
 
-        lastPocketedRef.current = [];
-        firstHitBallRef.current = null;
         railContactRef.current = false;
     }, [gameType, currentPlayer, player1Type, player2Type, isBreak, snookerTarget, snookerClearanceOrder, player1Score, player2Score]);
+
+    useEffect(() => {
+        handleTurnEndRef.current = handleTurnEnd;
+    }, [handleTurnEnd]);
 
     const shoot = useCallback((angle: number, power: number, spin?: Spin) => {
         if (isMoving || winner || ballInHand) return; // Can't shoot during ball-in-hand
@@ -561,6 +626,9 @@ export function useGame({
         if (ballInHand === 'd-zone') {
             const dZone = getDZoneBounds(gameType);
             if (!dZone.isInDZone(x, y)) return false;
+        } else if (ballInHand === 'kitchen') {
+            const kitchen = getKitchenBounds(gameType);
+            if (!kitchen.isInKitchen(x, y)) return false;
         }
 
         // Check for collision with other balls
@@ -640,6 +708,47 @@ export function useGame({
         if (mode !== 'ai' || currentPlayer !== 2 || isMoving || winner) return;
 
         const timer = setTimeout(() => {
+            // AI Ball-in-Hand Handling
+            if (ballInHand) {
+                // Place randomly within valid bounds
+                const dims = getTableDimensions(gameType);
+                let x = 0, y = 0;
+                let valid = false;
+
+                // Try to place randomly up to 50 times
+                for (let i = 0; i < 50; i++) {
+                    if (ballInHand === 'd-zone') {
+                        // Simplify: Just center of D for now
+                        const dZone = getDZoneBounds(gameType);
+                        x = dZone.baulkLineX - 20;
+                        y = dZone.centerY;
+                    } else if (ballInHand === 'kitchen') {
+                        const kitchen = getKitchenBounds(gameType);
+                        x = Math.random() * (kitchen.headStringX - dims.ballRadius * 2) + dims.ballRadius;
+                        y = Math.random() * (dims.height - dims.ballRadius * 2) + dims.ballRadius;
+                    } else {
+                        // Full table
+                        x = Math.random() * (dims.width - dims.ballRadius * 2) + dims.ballRadius;
+                        y = Math.random() * (dims.height - dims.ballRadius * 2) + dims.ballRadius;
+                    }
+
+                    // We need to call the internal check logic, but we can't easily access the "onPlaceCueBall" check
+                    // from here without refactoring. 
+                    // Instead, we just call placeCueBall and check result.
+                    if (placeCueBall(x, y)) {
+                        valid = true;
+                        break;
+                    }
+                }
+
+                // If failed to place (unlikely), force it somewhere safe?
+                if (!valid) {
+                    // Fallback to center if open?
+                    placeCueBall(dims.width * 0.25, dims.height / 2);
+                }
+                return; // Wait for next tick to shoot
+            }
+
             const playerType = player2Type;
             const targetBalls = getValidTargetBalls(balls, playerType, gameType, isBreak, snookerTarget, snookerClearanceOrder);
             const shot = calculateAIShot(balls, targetBalls, aiDifficulty);
@@ -647,7 +756,7 @@ export function useGame({
         }, 1000); // Delay for natural feel
 
         return () => clearTimeout(timer);
-    }, [mode, currentPlayer, isMoving, winner, balls, player2Type, gameType, isBreak, aiDifficulty, shoot]);
+    }, [mode, currentPlayer, isMoving, winner, balls, player2Type, gameType, isBreak, aiDifficulty, shoot, ballInHand, placeCueBall]);
 
     // Sync state changes
     useEffect(() => {
@@ -689,5 +798,7 @@ export function useGame({
         restart: initGame,
         canShoot: !isMoving && !winner && !ballInHand,
         getValidTargetBallIds,
+        activeRuleSet,
+        setActiveRuleSet,
     };
 }
