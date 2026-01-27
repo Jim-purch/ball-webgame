@@ -181,7 +181,9 @@ export function getValidTargetBalls(
     balls: Ball[],
     playerType: 'solids' | 'stripes' | null,
     gameType: 'eight-ball' | 'nine-ball' | 'snooker',
-    isBreak: boolean
+    isBreak: boolean,
+    snookerTarget?: 'red' | 'color' | 'clearance',
+    snookerClearanceOrder?: number
 ): number[] {
     if (isBreak) {
         // On break, can hit any ball (except 8 in 8-ball)
@@ -214,7 +216,24 @@ export function getValidTargetBalls(
             return lowestBall ? [lowestBall.id] : [];
 
         case 'snooker':
-            // Simplified: target reds first, then colors
+            // Snooker color order for clearance
+            const colorOrder = [1, 2, 3, 4, 5, 6]; // Yellow, Green, Brown, Blue, Pink, Black
+
+            if (snookerTarget === 'red') {
+                // Target reds
+                const reds = balls.filter(b => b.type === 'snooker-red' && !b.pocketed);
+                return reds.map(b => b.id);
+            } else if (snookerTarget === 'color') {
+                // Can hit any color
+                return balls.filter(b => b.type === 'snooker-color' && !b.pocketed).map(b => b.id);
+            } else if (snookerTarget === 'clearance') {
+                // Must hit specific color in order
+                const nextColorId = colorOrder[snookerClearanceOrder || 0];
+                const targetBall = balls.find(b => b.id === nextColorId && !b.pocketed);
+                return targetBall ? [targetBall.id] : [];
+            }
+
+            // Default: try reds first, then colors
             const reds = balls.filter(b => b.type === 'snooker-red' && !b.pocketed);
             if (reds.length > 0) {
                 return reds.map(b => b.id);

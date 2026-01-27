@@ -43,6 +43,9 @@ export function useGame({
     const [isMoving, setIsMoving] = useState(false);
     const [player1PocketedBalls, setPlayer1PocketedBalls] = useState<Ball[]>([]);
     const [player2PocketedBalls, setPlayer2PocketedBalls] = useState<Ball[]>([]);
+    // Snooker-specific state: tracks current target type
+    const [snookerTarget, setSnookerTarget] = useState<'red' | 'color' | 'clearance'>('red');
+    const [snookerClearanceOrder, setSnookerClearanceOrder] = useState(0); // 0=yellow, 1=green, 2=brown, 3=blue, 4=pink, 5=black
 
     const animationRef = useRef<number | undefined>(undefined);
     const lastPocketedRef = useRef<Ball[]>([]);
@@ -74,6 +77,8 @@ export function useGame({
         setIsMoving(false);
         setPlayer1PocketedBalls([]);
         setPlayer2PocketedBalls([]);
+        setSnookerTarget('red');
+        setSnookerClearanceOrder(0);
         lastPocketedRef.current = [];
     }, [gameType]);
 
@@ -148,21 +153,19 @@ export function useGame({
         const eightBallPocketed = pocketedBalls.some(b => b.type === 'eight');
         const playerType = currentPlayer === 1 ? player1Type : player2Type;
 
-        // Foul detection for 8-ball
+        let updatedBalls = [...finalBalls];
         let isFoul = false;
-        let foulReason = '';
 
+        // ============ 8-BALL RULES (WPA) ============
         if (gameType === 'eight-ball') {
             // Foul 1: Cue ball pocketed (scratch)
             if (cueBallPocketed) {
                 isFoul = true;
-                foulReason = '白球入袋';
             }
 
-            // Foul 2: No ball hit
+            // Foul 2: No ball hit (except on break)
             if (!firstHitBall && !isBreak) {
                 isFoul = true;
-                foulReason = '未击中任何球';
             }
 
             // Foul 3: Hit wrong ball first (after types assigned)
@@ -172,49 +175,45 @@ export function useGame({
                     b.type === targetType && !b.pocketed
                 );
 
-                // If player still has balls of their type, must hit them first
                 if (remainingOwnBalls.length > 0) {
-                    if (firstHitBall.type !== targetType && firstHitBall.type !== 'eight') {
+                    if (firstHitBall.type !== targetType) {
                         isFoul = true;
-                        foulReason = '先击中对方球';
                     }
                 } else {
                     // All own balls pocketed, must hit 8-ball first
                     if (firstHitBall.type !== 'eight') {
                         isFoul = true;
-                        foulReason = '应先击中8号球';
                     }
                 }
             }
 
             // Foul 4: No rail contact after hit (unless ball pocketed)
-            if (!hadRailContact && pocketedBalls.length === 0 && !isBreak) {
+            if (!hadRailContact && pocketedBalls.length === 0 && !isBreak && firstHitBall) {
                 isFoul = true;
-                foulReason = '击球后无球碰边';
             }
-        }
 
-        // Handle 8-ball specific rules
-        if (gameType === 'eight-ball') {
+            // Win/Loss conditions for 8-ball
             if (eightBallPocketed) {
-                // Check if player cleared their balls first
                 if (playerType) {
                     const remainingBalls = finalBalls.filter(b =>
                         b.type === (playerType === 'solids' ? 'solid' : 'stripe') && !b.pocketed
                     );
+                    // Win: cleared all own balls, legally pocketed 8-ball
                     if (remainingBalls.length === 0 && !cueBallPocketed && !isFoul) {
                         setWinner(currentPlayer);
                     } else {
+                        // Loss: pocketed 8-ball too early or with foul
                         setWinner(currentPlayer === 1 ? 2 : 1);
                     }
                 } else {
+                    // 8-ball pocketed before type assignment = loss
                     setWinner(currentPlayer === 1 ? 2 : 1);
                 }
                 return;
             }
 
-            // Assign ball types on first pocket after break
-            if (!player1Type && !isBreak) {
+            // Assign ball types on first pocket after break (open table)
+            if (!player1Type && !isBreak && !isFoul) {
                 const solidPocketed = pocketedBalls.some(b => b.type === 'solid');
                 const stripePocketed = pocketedBalls.some(b => b.type === 'stripe');
 
@@ -226,84 +225,277 @@ export function useGame({
                     setPlayer2Type(currentPlayer === 1 ? 'solids' : 'stripes');
                 }
             }
+
+            // Determine turn switching for 8-ball
+            let keepTurn = false;
+            const validPocket = pocketedBalls.some(b => b.type !== 'cue' && b.type !== 'eight');
+
+            if (isBreak) {
+                // Break: keep turn only if pocketed a ball and no foul
+                keepTurn = validPocket && !isFoul;
+            } else if (!playerType) {
+                // Open table: keep turn if pocketed valid ball without foul
+                keepTurn = validPocket && !isFoul;
+            } else {
+                // After assignment: must pocket own ball type
+                const targetType = playerType === 'solids' ? 'solid' : 'stripe';
+                const pocketedOwn = pocketedBalls.some(b => b.type === targetType);
+                keepTurn = pocketedOwn && !isFoul;
+            }
+
+            // Respawn cue ball if pocketed
+            if (cueBallPocketed) {
+                updatedBalls = respawnCueBall(updatedBalls);
+                setBalls(updatedBalls);
+            }
+
+            // Track pocketed balls for scoreboard
+            const scorableBalls = pocketedBalls.filter(b => b.type !== 'cue');
+            if (scorableBalls.length > 0) {
+                if (currentPlayer === 1) {
+                    setPlayer1PocketedBalls(prev => [...prev, ...scorableBalls]);
+                } else {
+                    setPlayer2PocketedBalls(prev => [...prev, ...scorableBalls]);
+                }
+            }
+
+            if (!keepTurn) {
+                setCurrentPlayer(prev => prev === 1 ? 2 : 1);
+            }
+            setIsBreak(false);
         }
 
-        // Handle 9-ball win condition
-        if (gameType === 'nine-ball') {
+        // ============ 9-BALL RULES (WPA) ============
+        else if (gameType === 'nine-ball') {
+            // Find lowest numbered ball on table
+            const lowestBall = finalBalls
+                .filter(b => b.type !== 'cue' && !b.pocketed)
+                .sort((a, b) => a.id - b.id)[0];
+            const lowestId = lowestBall?.id || 1;
+
+            // Foul 1: Cue ball pocketed
+            if (cueBallPocketed) {
+                isFoul = true;
+            }
+
+            // Foul 2: Did not hit lowest ball first (except on break)
+            if (!isBreak && firstHitBall && firstHitBall.id !== lowestId) {
+                // Find what was the lowest ball BEFORE this shot
+                const allBallsBeforeShot = [...finalBalls, ...pocketedBalls];
+                const lowestBeforeShot = allBallsBeforeShot
+                    .filter(b => b.type !== 'cue')
+                    .sort((a, b) => a.id - b.id)[0];
+                if (lowestBeforeShot && firstHitBall.id !== lowestBeforeShot.id) {
+                    isFoul = true;
+                }
+            }
+
+            // Foul 3: No ball hit
+            if (!firstHitBall && !isBreak) {
+                isFoul = true;
+            }
+
+            // Foul 4: No rail contact after hit (unless ball pocketed)
+            if (!hadRailContact && pocketedBalls.length === 0 && !isBreak && firstHitBall) {
+                isFoul = true;
+            }
+
+            // Win condition: 9-ball legally pocketed
             const nineBallPocketed = pocketedBalls.some(b => b.id === 9);
-            if (nineBallPocketed && !cueBallPocketed) {
+            if (nineBallPocketed && !isFoul) {
                 setWinner(currentPlayer);
                 return;
             }
-        }
 
-        // Handle snooker scoring
-        if (gameType === 'snooker') {
-            const pointsScored = pocketedBalls.reduce((sum, ball) => sum + (ball.value || 0), 0);
-            if (currentPlayer === 1) {
-                setPlayer1Score(prev => prev + pointsScored);
-            } else {
-                setPlayer2Score(prev => prev + pointsScored);
+            // If 9-ball pocketed with foul, respot it
+            if (nineBallPocketed && isFoul) {
+                updatedBalls = updatedBalls.map(b =>
+                    b.id === 9 ? { ...b, pocketed: false, x: 400, y: 200, vx: 0, vy: 0 } : b
+                );
             }
-        }
 
-        // Track pocketed balls for scoreboard (exclude cue ball)
-        const scorableBalls = pocketedBalls.filter(b => b.type !== 'cue');
-        if (scorableBalls.length > 0) {
-            if (currentPlayer === 1) {
-                setPlayer1PocketedBalls(prev => [...prev, ...scorableBalls]);
-            } else {
-                setPlayer2PocketedBalls(prev => [...prev, ...scorableBalls]);
+            // Respawn cue ball if pocketed
+            if (cueBallPocketed) {
+                updatedBalls = respawnCueBall(updatedBalls);
             }
-        }
+            setBalls(updatedBalls);
 
-        // Respawn cue ball if pocketed
-        if (cueBallPocketed) {
-            setBalls(respawnCueBall(finalBalls));
-        }
-
-        // Determine if player keeps turn
-        let keepTurn = false;
-
-        if (gameType === 'eight-ball') {
-            if (!playerType) {
-                // Before ball type assignment
-                // Valid pocket = any non-cue, non-8 ball
-                const validPocket = pocketedBalls.some(b => b.type !== 'cue' && b.type !== 'eight');
-
-                if (isBreak) {
-                    // Break shot: keep turn if no foul (Chinese 8-ball rules)
-                    // Even without pocketing, player continues if no foul
-                    keepTurn = !isFoul;
+            // Track pocketed balls
+            const scorableBalls = pocketedBalls.filter(b => b.type !== 'cue' && b.id !== 9);
+            if (scorableBalls.length > 0) {
+                if (currentPlayer === 1) {
+                    setPlayer1PocketedBalls(prev => [...prev, ...scorableBalls]);
                 } else {
-                    // After break but before type assignment
-                    keepTurn = validPocket && !isFoul;
+                    setPlayer2PocketedBalls(prev => [...prev, ...scorableBalls]);
                 }
-            } else {
-                // After ball type assignment
-                const targetType = playerType === 'solids' ? 'solid' : 'stripe';
-                const validPocket = pocketedBalls.some(b => b.type === targetType);
-                keepTurn = validPocket && !isFoul;
             }
-        } else if (gameType === 'nine-ball') {
+
+            // Keep turn if pocketed any ball without foul
             const validPocket = pocketedBalls.some(b => b.type !== 'cue');
-            keepTurn = validPocket && !isFoul;
-        } else {
-            // Snooker
-            const validPocket = pocketedBalls.some(b => b.type !== 'cue');
-            keepTurn = validPocket && !isFoul;
+            const keepTurn = validPocket && !isFoul;
+
+            if (!keepTurn) {
+                setCurrentPlayer(prev => prev === 1 ? 2 : 1);
+            }
+            setIsBreak(false);
         }
 
-        // Switch turns if player doesn't keep turn
-        if (!keepTurn) {
-            setCurrentPlayer(prev => prev === 1 ? 2 : 1);
+        // ============ SNOOKER RULES (WPBSA) ============
+        else if (gameType === 'snooker') {
+            // Snooker color ball values for clearance order
+            const colorOrder = [
+                { id: 1, value: 2, x: 200, y: 200 },   // Yellow
+                { id: 2, value: 3, x: 200, y: 132 },   // Green
+                { id: 3, value: 4, x: 200, y: 268 },   // Brown
+                { id: 4, value: 5, x: 320, y: 200 },   // Blue
+                { id: 5, value: 6, x: 480, y: 200 },   // Pink
+                { id: 6, value: 7, x: 680, y: 200 },   // Black
+            ];
+
+            // Check remaining reds
+            const remainingReds = finalBalls.filter(b => b.type === 'snooker-red' && !b.pocketed);
+            const isInClearance = remainingReds.length === 0 && snookerTarget !== 'red';
+
+            // Foul detection
+            if (cueBallPocketed) {
+                isFoul = true;
+            }
+            if (!firstHitBall) {
+                isFoul = true;
+            }
+
+            // Check if hit correct ball
+            if (firstHitBall && !isFoul) {
+                if (snookerTarget === 'red') {
+                    if (firstHitBall.type !== 'snooker-red') {
+                        isFoul = true;
+                    }
+                } else if (snookerTarget === 'color') {
+                    if (firstHitBall.type !== 'snooker-color') {
+                        isFoul = true;
+                    }
+                } else if (snookerTarget === 'clearance') {
+                    // Must hit the next color in order
+                    const nextColorId = colorOrder[snookerClearanceOrder]?.id;
+                    if (firstHitBall.id !== nextColorId) {
+                        isFoul = true;
+                    }
+                }
+            }
+
+            // Calculate foul penalty (minimum 4, or value of ball involved)
+            let foulPenalty = 4;
+            if (isFoul && firstHitBall?.value) {
+                foulPenalty = Math.max(4, firstHitBall.value);
+            }
+
+            // Apply foul penalty to opponent
+            if (isFoul) {
+                if (currentPlayer === 1) {
+                    setPlayer2Score(prev => prev + foulPenalty);
+                } else {
+                    setPlayer1Score(prev => prev + foulPenalty);
+                }
+            }
+
+            // Calculate points scored (only if no foul)
+            if (!isFoul) {
+                const pointsScored = pocketedBalls.reduce((sum, ball) => sum + (ball.value || 0), 0);
+                if (currentPlayer === 1) {
+                    setPlayer1Score(prev => prev + pointsScored);
+                } else {
+                    setPlayer2Score(prev => prev + pointsScored);
+                }
+            }
+
+            // Handle ball respotting and target switching
+            let newSnookerTarget = snookerTarget;
+            let newClearanceOrder = snookerClearanceOrder;
+
+            if (!isFoul && pocketedBalls.length > 0) {
+                const pocketedReds = pocketedBalls.filter(b => b.type === 'snooker-red');
+                const pocketedColors = pocketedBalls.filter(b => b.type === 'snooker-color');
+
+                if (snookerTarget === 'red' && pocketedReds.length > 0) {
+                    // Pocketed red(s), now target color
+                    newSnookerTarget = 'color';
+                } else if (snookerTarget === 'color' && pocketedColors.length > 0) {
+                    // Pocketed color, respot it and target red (if reds remain)
+                    const colorBall = pocketedColors[0];
+                    const colorInfo = colorOrder.find(c => c.id === colorBall.id);
+                    if (colorInfo && remainingReds.length > 0) {
+                        // Respot the color ball
+                        updatedBalls = updatedBalls.map(b =>
+                            b.id === colorBall.id
+                                ? { ...b, pocketed: false, x: colorInfo.x, y: colorInfo.y, vx: 0, vy: 0 }
+                                : b
+                        );
+                        newSnookerTarget = 'red';
+                    } else if (remainingReds.length === 0) {
+                        // No more reds, enter clearance
+                        newSnookerTarget = 'clearance';
+                        newClearanceOrder = 0;
+                    }
+                } else if (snookerTarget === 'clearance' && pocketedColors.length > 0) {
+                    // Pocketed color in clearance, move to next
+                    newClearanceOrder = snookerClearanceOrder + 1;
+                    if (newClearanceOrder >= 6) {
+                        // All colors cleared, game over
+                        // Determine winner by score
+                        setTimeout(() => {
+                            if (player1Score > player2Score) {
+                                setWinner(1);
+                            } else if (player2Score > player1Score) {
+                                setWinner(2);
+                            }
+                        }, 100);
+                        return;
+                    }
+                }
+            }
+
+            // If all reds gone and we were targeting red, switch to clearance
+            if (remainingReds.length === 0 && snookerTarget === 'red') {
+                newSnookerTarget = 'clearance';
+                newClearanceOrder = 0;
+            }
+
+            // After color in non-clearance, if no reds left, enter clearance
+            if (snookerTarget === 'color' && remainingReds.length === 0) {
+                newSnookerTarget = 'clearance';
+                newClearanceOrder = 0;
+            }
+
+            setSnookerTarget(newSnookerTarget);
+            setSnookerClearanceOrder(newClearanceOrder);
+
+            // Respawn cue ball if pocketed
+            if (cueBallPocketed) {
+                updatedBalls = respawnCueBall(updatedBalls);
+            }
+            setBalls(updatedBalls);
+
+            // Keep turn if scored without foul
+            const validPocket = pocketedBalls.some(b => b.type !== 'cue');
+            const keepTurn = validPocket && !isFoul;
+
+            if (!keepTurn) {
+                setCurrentPlayer(prev => prev === 1 ? 2 : 1);
+                // On turn switch after foul, reset target appropriately
+                if (isFoul) {
+                    if (remainingReds.length > 0) {
+                        setSnookerTarget('red');
+                    }
+                }
+            }
+
+            setIsBreak(false);
         }
 
-        setIsBreak(false);
         lastPocketedRef.current = [];
         firstHitBallRef.current = null;
         railContactRef.current = false;
-    }, [gameType, currentPlayer, player1Type, player2Type, isBreak]);
+    }, [gameType, currentPlayer, player1Type, player2Type, isBreak, snookerTarget, snookerClearanceOrder, player1Score, player2Score]);
 
     const shoot = useCallback((angle: number, power: number, spin?: Spin) => {
         if (isMoving || winner) return;
@@ -321,7 +513,7 @@ export function useGame({
 
         const timer = setTimeout(() => {
             const playerType = player2Type;
-            const targetBalls = getValidTargetBalls(balls, playerType, gameType, isBreak);
+            const targetBalls = getValidTargetBalls(balls, playerType, gameType, isBreak, snookerTarget, snookerClearanceOrder);
             const shot = calculateAIShot(balls, targetBalls, aiDifficulty);
             shoot(shot.angle, shot.power);
         }, 1000); // Delay for natural feel
@@ -360,6 +552,8 @@ export function useGame({
         isMoving,
         player1PocketedBalls,
         player2PocketedBalls,
+        snookerTarget,
+        snookerClearanceOrder,
         shoot,
         restart: initGame,
         canShoot: !isMoving && !winner,
