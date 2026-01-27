@@ -48,6 +48,7 @@ function GameContent() {
         placeCueBall,
         restart,
         canShoot,
+        getValidTargetBallIds,
     } = useGame({
         gameType,
         mode,
@@ -172,6 +173,7 @@ function GameContent() {
                     gameType={gameType}
                     ballInHand={ballInHand}
                     onPlaceCueBall={placeCueBall}
+                    validTargetBalls={getValidTargetBallIds()}
                 />
                 <Scoreboard
                     player1PocketedBalls={player1PocketedBalls}

@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useRef, useEffect, useState, useCallback } from 'react';
-import { Ball, TABLE_WIDTH, TABLE_HEIGHT, BALL_RADIUS, POCKETS, POCKET_RADIUS, CUSHION_WIDTH, POCKET_JAWS, POCKET_JAW_RADIUS, getTableDimensions, getDZoneBounds, GameType } from '@/lib/physics';
+import { Ball, CUSHION_WIDTH, getTableDimensions, getDZoneBounds, GameType } from '@/lib/physics';
 
 interface PoolTableProps {
     balls: Ball[];
@@ -15,6 +15,7 @@ interface PoolTableProps {
     gameType?: GameType;
     ballInHand?: 'full' | 'd-zone' | null;
     onPlaceCueBall?: (x: number, y: number) => boolean;
+    validTargetBalls?: number[];
 }
 
 export default function PoolTable({
@@ -28,13 +29,15 @@ export default function PoolTable({
     power: externalPower,
     gameType = 'eight-ball',
     ballInHand,
-    onPlaceCueBall
+    onPlaceCueBall,
+    validTargetBalls = []
 }: PoolTableProps) {
     const canvasRef = useRef<HTMLCanvasElement>(null);
     const [aimAngle, setAimAngle] = useState(0);
     const [isDragging, setIsDragging] = useState(false);
     const [dragStart, setDragStart] = useState({ x: 0, y: 0 });
     const [power, setPower] = useState(0);
+    const [mousePos, setMousePos] = useState({ x: 0, y: 0 });
 
     // Get dynamic table dimensions based on game type
     const tableDims = getTableDimensions(gameType);
@@ -232,14 +235,14 @@ export default function PoolTable({
 
         // Ball shadow
         ctx.beginPath();
-        ctx.arc(x + 2, y + 2, BALL_RADIUS, 0, Math.PI * 2);
+        ctx.arc(x + 2, y + 2, ballRadius, 0, Math.PI * 2);
         ctx.fillStyle = 'rgba(0, 0, 0, 0.3)';
         ctx.fill();
 
         // Ball body
         const gradient = ctx.createRadialGradient(
-            x - BALL_RADIUS / 3, y - BALL_RADIUS / 3, 0,
-            x, y, BALL_RADIUS
+            x - ballRadius / 3, y - ballRadius / 3, 0,
+            x, y, ballRadius
         );
 
         if (ball.type === 'cue') {
@@ -260,7 +263,7 @@ export default function PoolTable({
         }
 
         ctx.beginPath();
-        ctx.arc(x, y, BALL_RADIUS, 0, Math.PI * 2);
+        ctx.arc(x, y, ballRadius, 0, Math.PI * 2);
         ctx.fillStyle = gradient;
         ctx.fill();
 
@@ -268,11 +271,11 @@ export default function PoolTable({
         if (ball.type !== 'cue' && ball.id > 0 && ball.id <= 15) {
             ctx.fillStyle = ball.type === 'stripe' ? '#ffffff' : '#ffffff';
             ctx.beginPath();
-            ctx.arc(x, y, BALL_RADIUS * 0.45, 0, Math.PI * 2);
+            ctx.arc(x, y, ballRadius * 0.45, 0, Math.PI * 2);
             ctx.fill();
 
             ctx.fillStyle = '#000000';
-            ctx.font = `bold ${BALL_RADIUS * 0.7}px Arial`;
+            ctx.font = `bold ${ballRadius * 0.7}px Arial`;
             ctx.textAlign = 'center';
             ctx.textBaseline = 'middle';
             ctx.fillText(ball.id.toString(), x, y + 1);
@@ -280,16 +283,16 @@ export default function PoolTable({
 
         // Highlight
         ctx.beginPath();
-        ctx.arc(x - BALL_RADIUS / 3, y - BALL_RADIUS / 3, BALL_RADIUS / 4, 0, Math.PI * 2);
+        ctx.arc(x - ballRadius / 3, y - ballRadius / 3, ballRadius / 4, 0, Math.PI * 2);
         ctx.fillStyle = 'rgba(255, 255, 255, 0.5)';
         ctx.fill();
-    }, [offsetX, offsetY]);
+    }, [offsetX, offsetY, ballRadius]);
 
     // Find the first ball that would be hit along the aim line
     const findFirstHitBall = useCallback((cueBall: Ball, angle: number): { ball: Ball; hitX: number; hitY: number; distance: number } | null => {
         const dirX = Math.cos(angle);
         const dirY = Math.sin(angle);
-        const maxDist = Math.max(TABLE_WIDTH, TABLE_HEIGHT) * 2;
+        const maxDist = Math.max(tableWidth, tableHeight) * 2;
 
         let closestHit: { ball: Ball; hitX: number; hitY: number; distance: number } | null = null;
 
@@ -308,7 +311,7 @@ export default function PoolTable({
             const perpDist = Math.abs(cx * dirY - cy * dirX);
 
             // Collision occurs if perpendicular distance < sum of radii
-            const collisionDist = BALL_RADIUS * 2;
+            const collisionDist = ballRadius * 2;
             if (perpDist >= collisionDist) continue;
 
             // Calculate exact hit point
@@ -324,7 +327,7 @@ export default function PoolTable({
         }
 
         return closestHit;
-    }, [balls]);
+    }, [balls, tableWidth, tableHeight, ballRadius]);
 
     const drawCue = useCallback((ctx: CanvasRenderingContext2D) => {
         if (!canShoot || !isMyTurn) return;
@@ -370,7 +373,7 @@ export default function PoolTable({
             ctx.strokeStyle = 'rgba(255, 255, 255, 0.3)';
             ctx.lineWidth = 2;
             ctx.beginPath();
-            ctx.arc(hitX, hitY, BALL_RADIUS, 0, Math.PI * 2);
+            ctx.arc(hitX, hitY, ballRadius, 0, Math.PI * 2);
             ctx.stroke();
 
             // Calculate target ball's predicted direction after hit
@@ -384,7 +387,7 @@ export default function PoolTable({
             const dx = hitBall.x - hitResult.hitX;
             const dy = hitBall.y - hitResult.hitY;
             // Normalize using BALL_RADIUS * 2 which is the collision distance
-            const collisionDist = BALL_RADIUS * 2;
+            const collisionDist = ballRadius * 2;
             const nx = dx / collisionDist;
             const ny = dy / collisionDist;
 
@@ -453,16 +456,29 @@ export default function PoolTable({
             ctx.fill();
 
             // Highlight the target ball
-            ctx.strokeStyle = 'rgba(255, 200, 0, 0.5)';
+            const isValidTarget = validTargetBalls.includes(hitBall.id);
+
             ctx.lineWidth = 3;
             ctx.beginPath();
-            ctx.arc(targetBallX, targetBallY, BALL_RADIUS + 3, 0, Math.PI * 2);
+            ctx.arc(targetBallX, targetBallY, ballRadius + 3, 0, Math.PI * 2);
+
+            if (isValidTarget) {
+                // Normal yellow highlight
+                ctx.strokeStyle = 'rgba(255, 200, 0, 0.5)';
+                ctx.setLineDash([]);
+            } else {
+                // Warning red dashed highlight
+                ctx.strokeStyle = 'rgba(255, 0, 0, 0.8)';
+                ctx.setLineDash([5, 5]);
+            }
+
             ctx.stroke();
+            ctx.setLineDash([]); // Reset dash
         }
 
         // Cue stick
         const cueLength = 250;
-        const cueOffset = BALL_RADIUS + 10 + power * 50;
+        const cueOffset = ballRadius + 10 + power * 50;
 
         const cueStartX = x - Math.cos(aimAngle) * cueOffset;
         const cueStartY = y - Math.sin(aimAngle) * cueOffset;
@@ -497,7 +513,53 @@ export default function PoolTable({
         ctx.beginPath();
         ctx.arc(cueStartX, cueStartY, 4, 0, Math.PI * 2);
         ctx.fill();
-    }, [canShoot, isMyTurn, getCueBall, aimAngle, power, offsetX, offsetY, findFirstHitBall, spin, externalPower]);
+    }, [canShoot, isMyTurn, getCueBall, aimAngle, power, offsetX, offsetY, findFirstHitBall, spin, externalPower, validTargetBalls, ballRadius]);
+
+    // Check if cue ball placement is valid
+    const checkPlacementValid = useCallback((x: number, y: number) => {
+        // Check bounds
+        if (x < ballRadius || x > tableWidth - ballRadius ||
+            y < ballRadius || y > tableHeight - ballRadius) {
+            return false;
+        }
+
+        // Check D-Zone for snooker
+        if (ballInHand === 'd-zone') {
+            const dZone = getDZoneBounds(gameType);
+            if (!dZone.isInDZone(x, y)) return false;
+        }
+
+        // Check collision with other balls
+        const hasCollision = balls.some(b => {
+            if (b.type === 'cue' || b.pocketed) return false;
+            const dx = b.x - x;
+            const dy = b.y - y;
+            return Math.sqrt(dx * dx + dy * dy) < ballRadius * 2;
+        });
+
+        return !hasCollision;
+    }, [balls, tableWidth, tableHeight, ballInHand, gameType, ballRadius]);
+
+    const drawBallInHandPreview = useCallback((ctx: CanvasRenderingContext2D, x: number, y: number) => {
+        const isValid = checkPlacementValid(x, y);
+        const drawX = x + offsetX;
+        const drawY = y + offsetY;
+
+        // Draw ghost ball
+        ctx.beginPath();
+        ctx.arc(drawX, drawY, ballRadius, 0, Math.PI * 2);
+        ctx.fillStyle = isValid ? 'rgba(255, 255, 255, 0.5)' : 'rgba(255, 0, 0, 0.5)';
+        ctx.fill();
+
+        ctx.strokeStyle = isValid ? 'rgba(255, 255, 255, 0.8)' : 'rgba(255, 0, 0, 0.8)';
+        ctx.lineWidth = 2;
+        ctx.setLineDash([4, 4]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // If invalid due to collision, highlight conflicting balls?
+        // (Optional enhancement, skipping for simplicity)
+    }, [checkPlacementValid, offsetX, offsetY, ballRadius]);
 
     useEffect(() => {
         const canvas = canvasRef.current;
@@ -518,25 +580,34 @@ export default function PoolTable({
         // Draw cue
         drawCue(ctx);
 
-    }, [balls, aimAngle, power, canShoot, isMyTurn, drawTable, drawBall, drawCue]);
+        // Draw ball-in-hand preview
+        if (ballInHand && mousePos.x !== 0) {
+            drawBallInHandPreview(ctx, mousePos.x, mousePos.y);
+        }
+
+    }, [balls, aimAngle, power, canShoot, isMyTurn, drawTable, drawBall, drawCue, ballInHand, mousePos, drawBallInHandPreview]);
 
     const handleMouseMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
         const canvas = canvasRef.current;
-        if (!canvas || !canShoot || !isMyTurn) return;
+        if (!canvas) return;
 
         const rect = canvas.getBoundingClientRect();
-        const x = e.clientX - rect.left;
-        const y = e.clientY - rect.top;
+        const x = e.clientX - rect.left - offsetX;
+        const y = e.clientY - rect.top - offsetY;
+
+        setMousePos({ x, y });
+
+        if (!canShoot || !isMyTurn) return;
 
         const cueBall = getCueBall();
         if (!cueBall) return;
 
-        const ballX = cueBall.x + offsetX;
-        const ballY = cueBall.y + offsetY;
+        const ballX = cueBall.x;
+        const ballY = cueBall.y;
 
         if (isDragging) {
-            const dx = x - dragStart.x;
-            const dy = y - dragStart.y;
+            const dx = (e.clientX - rect.left) - dragStart.x;
+            const dy = (e.clientY - rect.top) - dragStart.y;
             const dragDist = Math.sqrt(dx * dx + dy * dy);
             const newPower = Math.min(1, dragDist / 100);
             setPower(newPower);

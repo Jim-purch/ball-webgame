@@ -127,7 +127,7 @@ export function useGame({
 
         const update = () => {
             setBalls(prevBalls => {
-                const result = updatePhysics(prevBalls);
+                const result = updatePhysics(prevBalls, gameType);
                 const { balls: newBalls, pocketedBalls, collisions, railContact } = result;
 
                 // Track pocketed balls
@@ -212,9 +212,10 @@ export function useGame({
             }
 
             // Foul 4: No rail contact after hit (unless ball pocketed)
-            if (!hadRailContact && pocketedBalls.length === 0 && !isBreak && firstHitBall) {
-                isFoul = true;
-            }
+            // DISABLED: Relaxing this rule for better playability/casual rules
+            // if (!hadRailContact && pocketedBalls.length === 0 && !isBreak && firstHitBall) {
+            //     isFoul = true;
+            // }
 
             // Win/Loss conditions for 8-ball
             if (eightBallPocketed) {
@@ -326,9 +327,10 @@ export function useGame({
             }
 
             // Foul 4: No rail contact after hit (unless ball pocketed)
-            if (!hadRailContact && pocketedBalls.length === 0 && !isBreak && firstHitBall) {
-                isFoul = true;
-            }
+            // DISABLED: Relaxing this rule for better playability/casual rules
+            // if (!hadRailContact && pocketedBalls.length === 0 && !isBreak && firstHitBall) {
+            //     isFoul = true;
+            // }
 
             // Win condition: 9-ball legally pocketed
             const nineBallPocketed = pocketedBalls.some(b => b.id === 9);
@@ -505,13 +507,17 @@ export function useGame({
             setSnookerClearanceOrder(newClearanceOrder);
 
             // Handle ball-in-hand on foul (snooker uses D-zone)
-            if (cueBallPocketed || isFoul) {
-                if (cueBallPocketed) {
-                    updatedBalls = updatedBalls.map(b =>
-                        b.type === 'cue' ? { ...b, pocketed: false, x: -100, y: -100, vx: 0, vy: 0 } : b
-                    );
-                }
-                setBallInHand('d-zone'); // Snooker uses D-zone only
+            // In Snooker, ball-in-hand (D-zone) is ONLY given if cue ball is pocketed (or forced off table)
+            // Other fouls just result in penalty points and turn switch
+            if (cueBallPocketed) {
+                updatedBalls = updatedBalls.map(b =>
+                    b.type === 'cue' ? { ...b, pocketed: false, x: -100, y: -100, vx: 0, vy: 0 } : b
+                );
+                setBallInHand('d-zone');
+            } else {
+                // If foul but cue ball on table, no ball-in-hand, next player plays from where it lies
+                // (Unless we implemented "Miss" rule to replace, but ignoring for now)
+                setBallInHand(null);
             }
             setBalls(updatedBalls);
 
@@ -585,6 +591,50 @@ export function useGame({
         return true;
     }, [ballInHand, balls, gameType]);
 
+    // Get valid target balls based on current state
+    const getValidTargetBallIds = useCallback(() => {
+        if (!balls.length || winner) return [];
+
+        if (gameType === 'eight-ball') {
+            const playerType = currentPlayer === 1 ? player1Type : player2Type;
+            if (isBreak) return balls.filter(b => b.type !== 'cue').map(b => b.id);
+
+            // Open table - any ball except 8-ball is valid (unless all pocketed)
+            if (!playerType) {
+                return balls.filter(b => b.type !== 'cue' && b.type !== 'eight' && !b.pocketed).map(b => b.id);
+            }
+
+            // Assigned table
+            const targetType = playerType === 'solids' ? 'solid' : 'stripe';
+            const remainingOwnBalls = balls.filter(b => b.type === targetType && !b.pocketed);
+
+            if (remainingOwnBalls.length > 0) {
+                return remainingOwnBalls.map(b => b.id);
+            } else {
+                // Must hit 8-ball
+                return balls.filter(b => b.type === 'eight' && !b.pocketed).map(b => b.id);
+            }
+        } else if (gameType === 'nine-ball') {
+            // Must hit lowest numbered ball
+            const lowestBall = balls
+                .filter(b => b.type !== 'cue' && !b.pocketed)
+                .sort((a, b) => a.id - b.id)[0];
+            return lowestBall ? [lowestBall.id] : [];
+        } else if (gameType === 'snooker') {
+            if (snookerTarget === 'red') {
+                return balls.filter(b => b.type === 'snooker-red' && !b.pocketed).map(b => b.id);
+            } else if (snookerTarget === 'color') {
+                return balls.filter(b => b.type === 'snooker-color' && !b.pocketed).map(b => b.id);
+            } else if (snookerTarget === 'clearance') {
+                const colorOrder = [1, 2, 3, 4, 5, 6]; // Yellow to Black ids
+                const targetId = colorOrder[snookerClearanceOrder];
+                return targetId ? [targetId] : [];
+            }
+        }
+
+        return [];
+    }, [balls, gameType, currentPlayer, player1Type, player2Type, isBreak, winner, snookerTarget, snookerClearanceOrder]);
+
     // AI turn
     useEffect(() => {
         if (mode !== 'ai' || currentPlayer !== 2 || isMoving || winner) return;
@@ -638,5 +688,6 @@ export function useGame({
         placeCueBall,
         restart: initGame,
         canShoot: !isMoving && !winner && !ballInHand,
+        getValidTargetBallIds,
     };
 }

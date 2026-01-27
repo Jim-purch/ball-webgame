@@ -374,7 +374,42 @@ export function createSnookerBalls(): Ball[] {
     return balls;
 }
 
-export function updatePhysics(balls: Ball[]): PhysicsResult {
+// Calculate jaw points dynamically
+function getPocketJaws(pockets: { x: number; y: number }[], pocketRadius: number) {
+    return pockets.map((pocket, index) => {
+        const isSidePocket = index === 1 || index === 4;
+        const isTop = pocket.y === 0;
+        const isLeft = pocket.x === 0;
+
+        const jawOffset = pocketRadius + POCKET_JAW_RADIUS * 0.5;
+
+        if (isSidePocket) {
+            return [
+                { x: pocket.x - jawOffset, y: pocket.y + (isTop ? POCKET_CUT_DEPTH : -POCKET_CUT_DEPTH) },
+                { x: pocket.x + jawOffset, y: pocket.y + (isTop ? POCKET_CUT_DEPTH : -POCKET_CUT_DEPTH) }
+            ];
+        } else {
+            const xDir = isLeft ? 1 : -1;
+            const yDir = isTop ? 1 : -1;
+            return [
+                { x: pocket.x + xDir * POCKET_CUT_DEPTH, y: pocket.y + jawOffset * yDir },
+                { x: pocket.x + jawOffset * xDir, y: pocket.y + yDir * POCKET_CUT_DEPTH }
+            ];
+        }
+    });
+}
+
+export function updatePhysics(balls: Ball[], gameType: GameType = 'eight-ball'): PhysicsResult {
+    const dims = getTableDimensions(gameType);
+    const tableWidth = dims.width;
+    const tableHeight = dims.height;
+    const ballRadius = dims.ballRadius;
+    const pocketRadius = dims.pocketRadius;
+
+    // Get dynamic pockets and jaws
+    const pockets = getPockets(gameType);
+    const pocketJaws = getPocketJaws(pockets, pocketRadius);
+
     const pocketedBalls: Ball[] = [];
     let firstHitBall: Ball | null = null;
     let railContact = false;
@@ -392,32 +427,30 @@ export function updatePhysics(balls: Ball[]): PhysicsResult {
 
         // Apply spin effects (simplified swerve)
         if (ball.type === 'cue' && ball.spinX) {
-            // Side spin causes slight curve (reduced for realism)
             newVx += ball.spinX * 0.008 * Math.abs(ball.vy);
             newVy -= ball.spinX * 0.008 * Math.abs(ball.vx);
         }
 
         // Wall collisions
-        if (newX - BALL_RADIUS < 0) {
-            newX = BALL_RADIUS;
+        if (newX - ballRadius < 0) {
+            newX = ballRadius;
             newVx = -newVx * RESTITUTION;
             if (Math.abs(ball.vx) > MIN_VELOCITY) railContact = true;
-            // Side spin affects rebound angle (reduced for realism)
             if (ball.spinX) newVy += ball.spinX * 0.8;
-        } else if (newX + BALL_RADIUS > TABLE_WIDTH) {
-            newX = TABLE_WIDTH - BALL_RADIUS;
+        } else if (newX + ballRadius > tableWidth) {
+            newX = tableWidth - ballRadius;
             newVx = -newVx * RESTITUTION;
             if (Math.abs(ball.vx) > MIN_VELOCITY) railContact = true;
             if (ball.spinX) newVy -= ball.spinX * 0.8;
         }
 
-        if (newY - BALL_RADIUS < 0) {
-            newY = BALL_RADIUS;
+        if (newY - ballRadius < 0) {
+            newY = ballRadius;
             newVy = -newVy * RESTITUTION;
             if (Math.abs(ball.vy) > MIN_VELOCITY) railContact = true;
             if (ball.spinX) newVx -= ball.spinX * 0.8;
-        } else if (newY + BALL_RADIUS > TABLE_HEIGHT) {
-            newY = TABLE_HEIGHT - BALL_RADIUS;
+        } else if (newY + ballRadius > tableHeight) {
+            newY = tableHeight - ballRadius;
             newVy = -newVy * RESTITUTION;
             if (Math.abs(ball.vy) > MIN_VELOCITY) railContact = true;
             if (ball.spinX) newVx += ball.spinX * 0.8;
@@ -427,7 +460,6 @@ export function updatePhysics(balls: Ball[]): PhysicsResult {
         if (Math.abs(newVx) < MIN_VELOCITY) newVx = 0;
         if (Math.abs(newVy) < MIN_VELOCITY) newVy = 0;
 
-        // Decay spin over time
         let newSpinX = (ball.spinX || 0) * 0.98;
         let newSpinY = (ball.spinY || 0) * 0.98;
         if (Math.abs(newSpinX) < 0.01) newSpinX = 0;
@@ -445,7 +477,7 @@ export function updatePhysics(balls: Ball[]): PhysicsResult {
             const dy = balls[j].y - balls[i].y;
             const dist = Math.sqrt(dx * dx + dy * dy);
 
-            if (dist < BALL_RADIUS * 2) {
+            if (dist < ballRadius * 2) {
                 // Track first ball hit by cue ball
                 if (cueBallWasMoving && !firstHitBall) {
                     if (balls[i].type === 'cue') {
@@ -468,7 +500,6 @@ export function updatePhysics(balls: Ball[]): PhysicsResult {
                 if (dvn > 0) {
                     const impulse = dvn * RESTITUTION;
 
-                    // Apply spin-induced throw (SIT) - reduced for realism
                     const spinThrow = (balls[i].spinX || 0) * 0.12;
 
                     balls[i] = {
@@ -482,11 +513,8 @@ export function updatePhysics(balls: Ball[]): PhysicsResult {
                         vy: balls[j].vy + impulse * ny - spinThrow * nx,
                     };
 
-                    // Transfer some spin effect and apply follow/draw
                     const spinY = balls[i].spinY;
                     if (balls[i].type === 'cue' && spinY) {
-                        // Follow spin adds velocity in direction of travel
-                        // Draw spin subtracts velocity (reduced for realism)
                         const spinEffect = spinY * 1.2;
                         balls[i] = {
                             ...balls[i],
@@ -497,65 +525,54 @@ export function updatePhysics(balls: Ball[]): PhysicsResult {
                 }
 
                 // Separate overlapping balls
-                const overlap = BALL_RADIUS * 2 - dist;
+                const overlap = ballRadius * 2 - dist;
                 balls[i] = { ...balls[i], x: balls[i].x - overlap * nx / 2, y: balls[i].y - overlap * ny / 2 };
                 balls[j] = { ...balls[j], x: balls[j].x + overlap * nx / 2, y: balls[j].y + overlap * ny / 2 };
             }
         }
     }
 
-    // Pocket jaw collision detection (before pocketing check)
-    // Balls can bounce off the rounded corners of pockets, but NOT when heading into pocket
+    // Pocket jaw collision detection
     balls = balls.map(ball => {
         if (ball.pocketed) return ball;
 
-        // Skip if ball has very low velocity (avoid jittering)
         const speed = Math.sqrt(ball.vx * ball.vx + ball.vy * ball.vy);
         if (speed < MIN_VELOCITY * 2) return ball;
 
-        for (let pocketIndex = 0; pocketIndex < POCKETS.length; pocketIndex++) {
-            const pocket = POCKETS[pocketIndex];
-            const jaws = POCKET_JAWS[pocketIndex];
+        for (let pocketIndex = 0; pocketIndex < pockets.length; pocketIndex++) {
+            const pocket = pockets[pocketIndex];
+            const jaws = pocketJaws[pocketIndex];
 
-            // Check if ball is heading towards pocket center
             const toPocketX = pocket.x - ball.x;
             const toPocketY = pocket.y - ball.y;
             const distToPocket = Math.sqrt(toPocketX * toPocketX + toPocketY * toPocketY);
 
-            // Normalize velocity and direction to pocket
             const velNormX = ball.vx / speed;
             const velNormY = ball.vy / speed;
             const pocketNormX = toPocketX / distToPocket;
             const pocketNormY = toPocketY / distToPocket;
 
-            // Dot product: positive means heading towards pocket
             const headingToPocket = velNormX * pocketNormX + velNormY * pocketNormY;
 
-            // If ball is near pocket and generally heading towards it, skip jaw collision
-            // This allows balls to enter pockets normally from various angles
-            if (distToPocket < POCKET_RADIUS * 2.5 && headingToPocket > 0.1) {
-                continue; // Skip jaw collision for this pocket
+            if (distToPocket < pocketRadius * 2.5 && headingToPocket > 0.1) {
+                continue;
             }
 
             for (const jaw of jaws) {
                 const dx = ball.x - jaw.x;
                 const dy = ball.y - jaw.y;
                 const dist = Math.sqrt(dx * dx + dy * dy);
-                const collisionDist = BALL_RADIUS + POCKET_JAW_RADIUS;
+                const collisionDist = ballRadius + POCKET_JAW_RADIUS;
 
                 if (dist < collisionDist && dist > 0) {
-                    // Collision with jaw - calculate bounce
                     const nx = dx / dist;
                     const ny = dy / dist;
 
-                    // Check if ball is moving towards the jaw
                     const dotProduct = ball.vx * (-nx) + ball.vy * (-ny);
                     if (dotProduct > 0) {
-                        // Reflect velocity
                         const newVx = ball.vx - 2 * dotProduct * (-nx) * RESTITUTION * 0.7;
                         const newVy = ball.vy - 2 * dotProduct * (-ny) * RESTITUTION * 0.7;
 
-                        // Push ball out of collision
                         const overlap = collisionDist - dist;
                         const newX = ball.x + nx * overlap;
                         const newY = ball.y + ny * overlap;
@@ -570,18 +587,16 @@ export function updatePhysics(balls: Ball[]): PhysicsResult {
         return ball;
     });
 
-    // Check for pocketing (ball center enters pocket area)
+    // Check for pocketing
     balls = balls.map(ball => {
         if (ball.pocketed) return ball;
 
-        for (const pocket of POCKETS) {
+        for (const pocket of pockets) {
             const dx = ball.x - pocket.x;
             const dy = ball.y - pocket.y;
             const dist = Math.sqrt(dx * dx + dy * dy);
 
-            // Ball is pocketed when it's mostly within pocket area (more lenient)
-            // Add half ball radius to make pocketing easier when ball is on edge
-            if (dist < POCKET_RADIUS + BALL_RADIUS * 0.5) {
+            if (dist < pocketRadius + ballRadius * 0.5) {
                 pocketedBalls.push(ball);
                 return { ...ball, pocketed: true, vx: 0, vy: 0, spinX: 0, spinY: 0 };
             }
