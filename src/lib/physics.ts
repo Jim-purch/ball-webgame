@@ -293,9 +293,9 @@ export function updatePhysics(balls: Ball[]): PhysicsResult {
 
         // Apply spin effects (simplified swerve)
         if (ball.type === 'cue' && ball.spinX) {
-            // Side spin causes slight curve
-            newVx += ball.spinX * 0.02 * Math.abs(ball.vy);
-            newVy -= ball.spinX * 0.02 * Math.abs(ball.vx);
+            // Side spin causes slight curve (reduced for realism)
+            newVx += ball.spinX * 0.008 * Math.abs(ball.vy);
+            newVy -= ball.spinX * 0.008 * Math.abs(ball.vx);
         }
 
         // Wall collisions
@@ -303,25 +303,25 @@ export function updatePhysics(balls: Ball[]): PhysicsResult {
             newX = BALL_RADIUS;
             newVx = -newVx * RESTITUTION;
             if (Math.abs(ball.vx) > MIN_VELOCITY) railContact = true;
-            // Side spin affects rebound angle
-            if (ball.spinX) newVy += ball.spinX * 2;
+            // Side spin affects rebound angle (reduced for realism)
+            if (ball.spinX) newVy += ball.spinX * 0.8;
         } else if (newX + BALL_RADIUS > TABLE_WIDTH) {
             newX = TABLE_WIDTH - BALL_RADIUS;
             newVx = -newVx * RESTITUTION;
             if (Math.abs(ball.vx) > MIN_VELOCITY) railContact = true;
-            if (ball.spinX) newVy -= ball.spinX * 2;
+            if (ball.spinX) newVy -= ball.spinX * 0.8;
         }
 
         if (newY - BALL_RADIUS < 0) {
             newY = BALL_RADIUS;
             newVy = -newVy * RESTITUTION;
             if (Math.abs(ball.vy) > MIN_VELOCITY) railContact = true;
-            if (ball.spinX) newVx -= ball.spinX * 2;
+            if (ball.spinX) newVx -= ball.spinX * 0.8;
         } else if (newY + BALL_RADIUS > TABLE_HEIGHT) {
             newY = TABLE_HEIGHT - BALL_RADIUS;
             newVy = -newVy * RESTITUTION;
             if (Math.abs(ball.vy) > MIN_VELOCITY) railContact = true;
-            if (ball.spinX) newVx += ball.spinX * 2;
+            if (ball.spinX) newVx += ball.spinX * 0.8;
         }
 
         // Stop very slow balls and decay spin
@@ -369,8 +369,8 @@ export function updatePhysics(balls: Ball[]): PhysicsResult {
                 if (dvn > 0) {
                     const impulse = dvn * RESTITUTION;
 
-                    // Apply spin-induced throw (SIT)
-                    const spinThrow = (balls[i].spinX || 0) * 0.3;
+                    // Apply spin-induced throw (SIT) - reduced for realism
+                    const spinThrow = (balls[i].spinX || 0) * 0.12;
 
                     balls[i] = {
                         ...balls[i],
@@ -387,8 +387,8 @@ export function updatePhysics(balls: Ball[]): PhysicsResult {
                     const spinY = balls[i].spinY;
                     if (balls[i].type === 'cue' && spinY) {
                         // Follow spin adds velocity in direction of travel
-                        // Draw spin subtracts velocity
-                        const spinEffect = spinY * 3;
+                        // Draw spin subtracts velocity (reduced for realism)
+                        const spinEffect = spinY * 1.2;
                         balls[i] = {
                             ...balls[i],
                             vx: balls[i].vx + spinEffect * nx,

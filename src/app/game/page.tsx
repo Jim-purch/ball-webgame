@@ -29,7 +29,7 @@ function GameContent() {
     const mode = (searchParams.get('mode') || 'local') as 'local' | 'ai' | 'online';
 
     const [menuOpen, setMenuOpen] = useState(false);
-    const [power, setPower] = useState(0);
+    const [power, setPower] = useState(0.5);
     const [spin, setSpin] = useState({ x: 0, y: 0 });
 
     const {
@@ -62,6 +62,44 @@ function GameContent() {
         'nine-ball': '9 球',
         'snooker': '斯诺克',
     };
+
+    // Keyboard handler for ESC menu and arrow keys for spin control
+    useEffect(() => {
+        const handleKeyDown = (e: KeyboardEvent) => {
+            if (e.key === 'Escape') {
+                if (!menuOpen) {
+                    // Cancel any pending shot by resetting power
+                    setPower(0.5);
+                    setMenuOpen(true);
+                }
+                return;
+            }
+
+            // Arrow keys control the spin/hit point
+            const spinStep = 0.2;
+            switch (e.key) {
+                case 'ArrowUp':
+                    e.preventDefault(); // Prevent page scroll
+                    setSpin(prev => ({ ...prev, y: Math.min(1, prev.y + spinStep) }));
+                    break;
+                case 'ArrowDown':
+                    e.preventDefault(); // Prevent page scroll
+                    setSpin(prev => ({ ...prev, y: Math.max(-1, prev.y - spinStep) }));
+                    break;
+                case 'ArrowLeft':
+                    e.preventDefault(); // Prevent page scroll
+                    setSpin(prev => ({ ...prev, x: Math.max(-1, prev.x - spinStep) }));
+                    break;
+                case 'ArrowRight':
+                    e.preventDefault(); // Prevent page scroll
+                    setSpin(prev => ({ ...prev, x: Math.min(1, prev.x + spinStep) }));
+                    break;
+            }
+        };
+
+        window.addEventListener('keydown', handleKeyDown);
+        return () => window.removeEventListener('keydown', handleKeyDown);
+    }, [menuOpen]);
 
     const getBallTypeLabel = (type: 'solids' | 'stripes' | null) => {
         if (!type) return null;
@@ -165,7 +203,7 @@ function GameContent() {
 
             {/* Instructions */}
             <div className="mt-6 text-center text-gray-500 text-sm">
-                <p>🎯 移动鼠标瞄准 | 🖱️ 拖拽蓄力击球 | 📊 点击力度条预设后单击击球 | 🚫 右键取消击球</p>
+                <p>🎯 移动鼠标瞄准 | 🖱️ 拖拽或滚轮调节力度(5%) | ⌨️ ESC打开菜单 | 🚫 右键取消击球</p>
             </div>
 
             {/* Modals */}

@@ -101,10 +101,13 @@ export default function PoolTable({ balls, onShoot, onPowerChange, canShoot, cur
 
         // Diamond markers on the rails
         ctx.fillStyle = '#ffffff';
-        const diamondPositions = [0.25, 0.5, 0.75];
+        // Long rails: 4 markers between corner and middle pockets (avoid middle pocket at 0.5)
+        const longRailPositions = [0.125, 0.375, 0.625, 0.875];
+        // Short rails: 2 markers at 1/3 and 2/3 positions
+        const shortRailPositions = [1 / 3, 2 / 3];
 
-        // Top and bottom rails
-        diamondPositions.forEach(pos => {
+        // Top and bottom rails (long rails)
+        longRailPositions.forEach(pos => {
             // Top
             ctx.beginPath();
             ctx.arc(offsetX + TABLE_WIDTH * pos, CUSHION_WIDTH / 2, 4, 0, Math.PI * 2);
@@ -115,8 +118,8 @@ export default function PoolTable({ balls, onShoot, onPowerChange, canShoot, cur
             ctx.fill();
         });
 
-        // Left and right rails
-        diamondPositions.forEach(pos => {
+        // Left and right rails (short rails)
+        shortRailPositions.forEach(pos => {
             // Left
             ctx.beginPath();
             ctx.arc(CUSHION_WIDTH / 2, offsetY + TABLE_HEIGHT * pos, 4, 0, Math.PI * 2);
@@ -311,7 +314,7 @@ export default function PoolTable({ balls, onShoot, onPowerChange, canShoot, cur
             // RESTITUTION = 0.9
             const RESTITUTION = 0.9;
             const impulse = dvn * RESTITUTION;
-            const spinThrow = (spin?.x || 0) * 0.3;
+            const spinThrow = (spin?.x || 0) * 0.12;
 
             // Target ball velocity after collision
             let targetVx = impulse * nx + spinThrow * ny;
@@ -486,6 +489,19 @@ export default function PoolTable({ balls, onShoot, onPowerChange, canShoot, cur
         }
     };
 
+    const handleWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
+        if (!canShoot || !isMyTurn || isDragging) return;
+        e.preventDefault();
+
+        // Scroll up = more power, scroll down = less power
+        const delta = e.deltaY < 0 ? 0.05 : -0.05;
+        const currentPower = externalPower ?? power;
+        const newPower = Math.max(0, Math.min(1, currentPower + delta));
+
+        setPower(newPower);
+        onPowerChange?.(newPower);
+    };
+
     return (
         <div className="relative">
             <canvas
@@ -497,6 +513,7 @@ export default function PoolTable({ balls, onShoot, onPowerChange, canShoot, cur
                 onMouseUp={handleMouseUp}
                 onMouseLeave={handleMouseUp}
                 onContextMenu={handleContextMenu}
+                onWheel={handleWheel}
                 style={{ cursor: canShoot && isMyTurn ? 'crosshair' : 'default' }}
                 className="rounded-lg shadow-2xl"
             />
