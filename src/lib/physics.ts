@@ -32,6 +32,21 @@ export type Ball = {
     type: BallState['type'];
     color: string;
     value?: number;
+    // Spin properties (normalized -1 to 1)
+    spinX?: number; // Left/right English
+    spinY?: number; // Top/bottom spin (follow/draw)
+};
+
+export type Spin = {
+    x: number; // -1 (left) to 1 (right)
+    y: number; // -1 (draw/backspin) to 1 (follow/topspin)
+};
+
+export type PhysicsResult = {
+    balls: Ball[];
+    pocketedBalls: Ball[];
+    collisions: { cueBall: Ball | null; firstHitBall: Ball | null };
+    railContact: boolean;
 };
 
 export function createEightBallBalls(): Ball[] {
@@ -228,8 +243,12 @@ export function createSnookerBalls(): Ball[] {
     return balls;
 }
 
-export function updatePhysics(balls: Ball[]): { balls: Ball[]; pocketedBalls: Ball[] } {
+export function updatePhysics(balls: Ball[]): PhysicsResult {
     const pocketedBalls: Ball[] = [];
+    let firstHitBall: Ball | null = null;
+    let railContact = false;
+    const cueBall = balls.find(b => b.type === 'cue' && !b.pocketed) || null;
+    const cueBallWasMoving = cueBall && (Math.abs(cueBall.vx) > MIN_VELOCITY || Math.abs(cueBall.vy) > MIN_VELOCITY);
 
     // Update positions
     balls = balls.map(ball => {
@@ -240,28 +259,50 @@ export function updatePhysics(balls: Ball[]): { balls: Ball[]; pocketedBalls: Ba
         let newVx = ball.vx * FRICTION;
         let newVy = ball.vy * FRICTION;
 
+        // Apply spin effects (simplified swerve)
+        if (ball.type === 'cue' && ball.spinX) {
+            // Side spin causes slight curve
+            newVx += ball.spinX * 0.02 * Math.abs(ball.vy);
+            newVy -= ball.spinX * 0.02 * Math.abs(ball.vx);
+        }
+
         // Wall collisions
         if (newX - BALL_RADIUS < 0) {
             newX = BALL_RADIUS;
             newVx = -newVx * RESTITUTION;
+            if (Math.abs(ball.vx) > MIN_VELOCITY) railContact = true;
+            // Side spin affects rebound angle
+            if (ball.spinX) newVy += ball.spinX * 2;
         } else if (newX + BALL_RADIUS > TABLE_WIDTH) {
             newX = TABLE_WIDTH - BALL_RADIUS;
             newVx = -newVx * RESTITUTION;
+            if (Math.abs(ball.vx) > MIN_VELOCITY) railContact = true;
+            if (ball.spinX) newVy -= ball.spinX * 2;
         }
 
         if (newY - BALL_RADIUS < 0) {
             newY = BALL_RADIUS;
             newVy = -newVy * RESTITUTION;
+            if (Math.abs(ball.vy) > MIN_VELOCITY) railContact = true;
+            if (ball.spinX) newVx -= ball.spinX * 2;
         } else if (newY + BALL_RADIUS > TABLE_HEIGHT) {
             newY = TABLE_HEIGHT - BALL_RADIUS;
             newVy = -newVy * RESTITUTION;
+            if (Math.abs(ball.vy) > MIN_VELOCITY) railContact = true;
+            if (ball.spinX) newVx += ball.spinX * 2;
         }
 
-        // Stop very slow balls
+        // Stop very slow balls and decay spin
         if (Math.abs(newVx) < MIN_VELOCITY) newVx = 0;
         if (Math.abs(newVy) < MIN_VELOCITY) newVy = 0;
 
-        return { ...ball, x: newX, y: newY, vx: newVx, vy: newVy };
+        // Decay spin over time
+        let newSpinX = (ball.spinX || 0) * 0.98;
+        let newSpinY = (ball.spinY || 0) * 0.98;
+        if (Math.abs(newSpinX) < 0.01) newSpinX = 0;
+        if (Math.abs(newSpinY) < 0.01) newSpinY = 0;
+
+        return { ...ball, x: newX, y: newY, vx: newVx, vy: newVy, spinX: newSpinX, spinY: newSpinY };
     });
 
     // Ball-ball collisions
@@ -274,6 +315,15 @@ export function updatePhysics(balls: Ball[]): { balls: Ball[]; pocketedBalls: Ba
             const dist = Math.sqrt(dx * dx + dy * dy);
 
             if (dist < BALL_RADIUS * 2) {
+                // Track first ball hit by cue ball
+                if (cueBallWasMoving && !firstHitBall) {
+                    if (balls[i].type === 'cue') {
+                        firstHitBall = balls[j];
+                    } else if (balls[j].type === 'cue') {
+                        firstHitBall = balls[i];
+                    }
+                }
+
                 // Collision detected
                 const nx = dx / dist;
                 const ny = dy / dist;
@@ -287,6 +337,9 @@ export function updatePhysics(balls: Ball[]): { balls: Ball[]; pocketedBalls: Ba
                 if (dvn > 0) {
                     const impulse = dvn * RESTITUTION;
 
+                    // Apply spin-induced throw (SIT)
+                    const spinThrow = (balls[i].spinX || 0) * 0.3;
+
                     balls[i] = {
                         ...balls[i],
                         vx: balls[i].vx - impulse * nx,
@@ -294,9 +347,22 @@ export function updatePhysics(balls: Ball[]): { balls: Ball[]; pocketedBalls: Ba
                     };
                     balls[j] = {
                         ...balls[j],
-                        vx: balls[j].vx + impulse * nx,
-                        vy: balls[j].vy + impulse * ny,
+                        vx: balls[j].vx + impulse * nx + spinThrow * ny,
+                        vy: balls[j].vy + impulse * ny - spinThrow * nx,
                     };
+
+                    // Transfer some spin effect and apply follow/draw
+                    const spinY = balls[i].spinY;
+                    if (balls[i].type === 'cue' && spinY) {
+                        // Follow spin adds velocity in direction of travel
+                        // Draw spin subtracts velocity
+                        const spinEffect = spinY * 3;
+                        balls[i] = {
+                            ...balls[i],
+                            vx: balls[i].vx + spinEffect * nx,
+                            vy: balls[i].vy + spinEffect * ny,
+                        };
+                    }
                 }
 
                 // Separate overlapping balls
@@ -318,14 +384,19 @@ export function updatePhysics(balls: Ball[]): { balls: Ball[]; pocketedBalls: Ba
 
             if (dist < POCKET_RADIUS) {
                 pocketedBalls.push(ball);
-                return { ...ball, pocketed: true, vx: 0, vy: 0 };
+                return { ...ball, pocketed: true, vx: 0, vy: 0, spinX: 0, spinY: 0 };
             }
         }
 
         return ball;
     });
 
-    return { balls, pocketedBalls };
+    return {
+        balls,
+        pocketedBalls,
+        collisions: { cueBall, firstHitBall },
+        railContact
+    };
 }
 
 export function areBallsMoving(balls: Ball[]): boolean {
@@ -334,16 +405,29 @@ export function areBallsMoving(balls: Ball[]): boolean {
     );
 }
 
-export function shootBall(balls: Ball[], angle: number, power: number): Ball[] {
+export function shootBall(balls: Ball[], angle: number, power: number, spin?: Spin): Ball[] {
     const cueBall = balls.find(b => b.type === 'cue' && !b.pocketed);
     if (!cueBall) return balls;
 
     const velocity = power * 25; // Max velocity
-    const vx = Math.cos(angle) * velocity;
-    const vy = Math.sin(angle) * velocity;
+
+    // Apply squirt (deflection from side spin)
+    const squirt = spin ? -spin.x * 0.05 : 0;
+    const adjustedAngle = angle + squirt;
+
+    const vx = Math.cos(adjustedAngle) * velocity;
+    const vy = Math.sin(adjustedAngle) * velocity;
 
     return balls.map(ball =>
-        ball.id === cueBall.id ? { ...ball, vx, vy } : ball
+        ball.id === cueBall.id
+            ? {
+                ...ball,
+                vx,
+                vy,
+                spinX: spin?.x || 0,
+                spinY: spin?.y || 0
+            }
+            : ball
     );
 }
 

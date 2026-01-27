@@ -3,6 +3,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import {
     Ball,
+    Spin,
     createEightBallBalls,
     createNineBallBalls,
     createSnookerBalls,
@@ -45,6 +46,8 @@ export function useGame({
 
     const animationRef = useRef<number | undefined>(undefined);
     const lastPocketedRef = useRef<Ball[]>([]);
+    const firstHitBallRef = useRef<Ball | null>(null);
+    const railContactRef = useRef<boolean>(false);
 
     // Initialize game
     const initGame = useCallback(() => {
@@ -95,16 +98,32 @@ export function useGame({
 
         const update = () => {
             setBalls(prevBalls => {
-                const { balls: newBalls, pocketedBalls } = updatePhysics(prevBalls);
+                const result = updatePhysics(prevBalls);
+                const { balls: newBalls, pocketedBalls, collisions, railContact } = result;
 
                 // Track pocketed balls
                 if (pocketedBalls.length > 0) {
                     lastPocketedRef.current = [...lastPocketedRef.current, ...pocketedBalls];
                 }
 
+                // Track first hit ball (only set once per shot)
+                if (collisions.firstHitBall && !firstHitBallRef.current) {
+                    firstHitBallRef.current = collisions.firstHitBall;
+                }
+
+                // Track rail contact
+                if (railContact) {
+                    railContactRef.current = true;
+                }
+
                 if (!areBallsMoving(newBalls)) {
                     // All balls stopped - process turn end
-                    setTimeout(() => handleTurnEnd(newBalls, lastPocketedRef.current), 100);
+                    setTimeout(() => handleTurnEnd(
+                        newBalls,
+                        lastPocketedRef.current,
+                        firstHitBallRef.current,
+                        railContactRef.current
+                    ), 100);
                     setIsMoving(false);
                     return newBalls;
                 }
@@ -124,20 +143,66 @@ export function useGame({
         };
     }, [isMoving]);
 
-    const handleTurnEnd = useCallback((finalBalls: Ball[], pocketedBalls: Ball[]) => {
+    const handleTurnEnd = useCallback((finalBalls: Ball[], pocketedBalls: Ball[], firstHitBall: Ball | null, hadRailContact: boolean) => {
         const cueBallPocketed = pocketedBalls.some(b => b.type === 'cue');
         const eightBallPocketed = pocketedBalls.some(b => b.type === 'eight');
+        const playerType = currentPlayer === 1 ? player1Type : player2Type;
+
+        // Foul detection for 8-ball
+        let isFoul = false;
+        let foulReason = '';
+
+        if (gameType === 'eight-ball') {
+            // Foul 1: Cue ball pocketed (scratch)
+            if (cueBallPocketed) {
+                isFoul = true;
+                foulReason = '白球入袋';
+            }
+
+            // Foul 2: No ball hit
+            if (!firstHitBall && !isBreak) {
+                isFoul = true;
+                foulReason = '未击中任何球';
+            }
+
+            // Foul 3: Hit wrong ball first (after types assigned)
+            if (playerType && firstHitBall && !isBreak) {
+                const targetType = playerType === 'solids' ? 'solid' : 'stripe';
+                const remainingOwnBalls = finalBalls.filter(b =>
+                    b.type === targetType && !b.pocketed
+                );
+
+                // If player still has balls of their type, must hit them first
+                if (remainingOwnBalls.length > 0) {
+                    if (firstHitBall.type !== targetType && firstHitBall.type !== 'eight') {
+                        isFoul = true;
+                        foulReason = '先击中对方球';
+                    }
+                } else {
+                    // All own balls pocketed, must hit 8-ball first
+                    if (firstHitBall.type !== 'eight') {
+                        isFoul = true;
+                        foulReason = '应先击中8号球';
+                    }
+                }
+            }
+
+            // Foul 4: No rail contact after hit (unless ball pocketed)
+            if (!hadRailContact && pocketedBalls.length === 0 && !isBreak) {
+                isFoul = true;
+                foulReason = '击球后无球碰边';
+            }
+        }
 
         // Handle 8-ball specific rules
         if (gameType === 'eight-ball') {
             if (eightBallPocketed) {
                 // Check if player cleared their balls first
-                const playerType = currentPlayer === 1 ? player1Type : player2Type;
                 if (playerType) {
                     const remainingBalls = finalBalls.filter(b =>
                         b.type === (playerType === 'solids' ? 'solid' : 'stripe') && !b.pocketed
                     );
-                    if (remainingBalls.length === 0 && !cueBallPocketed) {
+                    if (remainingBalls.length === 0 && !cueBallPocketed && !isFoul) {
                         setWinner(currentPlayer);
                     } else {
                         setWinner(currentPlayer === 1 ? 2 : 1);
@@ -198,7 +263,6 @@ export function useGame({
         }
 
         // Determine if player keeps turn
-        const playerType = currentPlayer === 1 ? player1Type : player2Type;
         let validPocket = false;
 
         if (gameType === 'eight-ball') {
@@ -214,20 +278,24 @@ export function useGame({
             validPocket = pocketedBalls.some(b => b.type !== 'cue');
         }
 
-        // Switch turns if no valid pocket or cue ball pocketed
-        if (!validPocket || cueBallPocketed) {
+        // Switch turns if foul, no valid pocket, or during break with no pockets
+        if (isFoul || !validPocket) {
             setCurrentPlayer(prev => prev === 1 ? 2 : 1);
         }
 
         setIsBreak(false);
         lastPocketedRef.current = [];
+        firstHitBallRef.current = null;
+        railContactRef.current = false;
     }, [gameType, currentPlayer, player1Type, player2Type, isBreak]);
 
-    const shoot = useCallback((angle: number, power: number) => {
+    const shoot = useCallback((angle: number, power: number, spin?: Spin) => {
         if (isMoving || winner) return;
 
         lastPocketedRef.current = [];
-        setBalls(prevBalls => shootBall(prevBalls, angle, power));
+        firstHitBallRef.current = null;
+        railContactRef.current = false;
+        setBalls(prevBalls => shootBall(prevBalls, angle, power, spin));
         setIsMoving(true);
     }, [isMoving, winner]);
 

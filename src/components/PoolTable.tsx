@@ -10,9 +10,11 @@ interface PoolTableProps {
     canShoot: boolean;
     currentPlayer: 1 | 2;
     isMyTurn: boolean;
+    spin?: { x: number; y: number };
+    power?: number;
 }
 
-export default function PoolTable({ balls, onShoot, onPowerChange, canShoot, currentPlayer, isMyTurn }: PoolTableProps) {
+export default function PoolTable({ balls, onShoot, onPowerChange, canShoot, currentPlayer, isMyTurn, spin, power: externalPower }: PoolTableProps) {
     const canvasRef = useRef<HTMLCanvasElement>(null);
     const [aimAngle, setAimAngle] = useState(0);
     const [isDragging, setIsDragging] = useState(false);
@@ -216,19 +218,27 @@ export default function PoolTable({ balls, onShoot, onPowerChange, canShoot, cur
         const x = cueBall.x + offsetX;
         const y = cueBall.y + offsetY;
 
-        // Find first ball that would be hit
-        const hitResult = findFirstHitBall(cueBall, aimAngle);
+        // Apply squirt effect from spin (same as physics.ts)
+        const squirt = spin ? -spin.x * 0.05 : 0;
+        const effectiveAngle = aimAngle + squirt;
+
+        // Find first ball that would be hit with squirt-adjusted angle
+        const hitResult = findFirstHitBall(cueBall, effectiveAngle);
+
+        // Calculate trajectory length based on power
+        const currentPower = externalPower ?? power;
+        const baseDistance = hitResult ? hitResult.distance : 200;
+        const trajectoryLength = baseDistance * (0.5 + currentPower * 0.5);
 
         // Aim line - draw to hit point or max distance
-        const aimDistance = hitResult ? hitResult.distance : 200;
         ctx.strokeStyle = 'rgba(255, 255, 255, 0.5)';
         ctx.lineWidth = 1;
         ctx.setLineDash([5, 5]);
         ctx.beginPath();
         ctx.moveTo(x, y);
         ctx.lineTo(
-            x + Math.cos(aimAngle) * aimDistance,
-            y + Math.sin(aimAngle) * aimDistance
+            x + Math.cos(effectiveAngle) * trajectoryLength,
+            y + Math.sin(effectiveAngle) * trajectoryLength
         );
         ctx.stroke();
         ctx.setLineDash([]);
@@ -336,7 +346,7 @@ export default function PoolTable({ balls, onShoot, onPowerChange, canShoot, cur
         ctx.beginPath();
         ctx.arc(cueStartX, cueStartY, 4, 0, Math.PI * 2);
         ctx.fill();
-    }, [canShoot, isMyTurn, getCueBall, aimAngle, power, offsetX, offsetY, findFirstHitBall]);
+    }, [canShoot, isMyTurn, getCueBall, aimAngle, power, offsetX, offsetY, findFirstHitBall, spin, externalPower]);
 
     useEffect(() => {
         const canvas = canvasRef.current;

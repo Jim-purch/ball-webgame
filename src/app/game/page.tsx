@@ -9,6 +9,7 @@ import PlayerInfo from '@/components/PlayerInfo';
 import GameMenu from '@/components/GameMenu';
 import WinnerModal from '@/components/WinnerModal';
 import Scoreboard from '@/components/Scoreboard';
+import SpinControl from '@/components/SpinControl';
 
 // Dynamically import PoolTable to avoid SSR issues with canvas
 const PoolTable = dynamic(() => import('@/components/PoolTable'), {
@@ -29,6 +30,7 @@ function GameContent() {
 
     const [menuOpen, setMenuOpen] = useState(false);
     const [power, setPower] = useState(0);
+    const [spin, setSpin] = useState({ x: 0, y: 0 });
 
     const {
         balls,
@@ -52,7 +54,7 @@ function GameContent() {
 
     const handleShoot = (angle: number, shotPower: number) => {
         setPower(0);
-        shoot(angle, shotPower);
+        shoot(angle, shotPower, spin);
     };
 
     const gameTypeNames = {
@@ -121,6 +123,8 @@ function GameContent() {
                     canShoot={canShoot}
                     currentPlayer={currentPlayer}
                     isMyTurn={isMyTurn}
+                    spin={spin}
+                    power={power}
                 />
                 <Scoreboard
                     player1PocketedBalls={player1PocketedBalls}
@@ -132,8 +136,14 @@ function GameContent() {
             </div>
 
             {/* Bottom HUD */}
-            <div className="w-full max-w-[900px] mt-4 flex items-center justify-between">
-                <div className="flex items-center gap-4">
+            <div className="w-full max-w-[1100px] mt-4 flex items-center justify-between gap-4">
+                <SpinControl
+                    spin={spin}
+                    onSpinChange={setSpin}
+                    disabled={!canShoot || !isMyTurn}
+                />
+
+                <div className="flex items-center gap-4 flex-1">
                     {(player1Type || player2Type) && (
                         <div className="text-sm text-gray-400">
                             你的目标: <span className="text-white font-medium">
