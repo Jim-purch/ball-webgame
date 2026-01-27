@@ -40,6 +40,8 @@ export function useGame({
     const [player1Score, setPlayer1Score] = useState(0);
     const [player2Score, setPlayer2Score] = useState(0);
     const [isMoving, setIsMoving] = useState(false);
+    const [player1PocketedBalls, setPlayer1PocketedBalls] = useState<Ball[]>([]);
+    const [player2PocketedBalls, setPlayer2PocketedBalls] = useState<Ball[]>([]);
 
     const animationRef = useRef<number | undefined>(undefined);
     const lastPocketedRef = useRef<Ball[]>([]);
@@ -67,6 +69,8 @@ export function useGame({
         setPlayer1Score(0);
         setPlayer2Score(0);
         setIsMoving(false);
+        setPlayer1PocketedBalls([]);
+        setPlayer2PocketedBalls([]);
         lastPocketedRef.current = [];
     }, [gameType]);
 
@@ -178,6 +182,16 @@ export function useGame({
             }
         }
 
+        // Track pocketed balls for scoreboard (exclude cue ball)
+        const scorableBalls = pocketedBalls.filter(b => b.type !== 'cue');
+        if (scorableBalls.length > 0) {
+            if (currentPlayer === 1) {
+                setPlayer1PocketedBalls(prev => [...prev, ...scorableBalls]);
+            } else {
+                setPlayer2PocketedBalls(prev => [...prev, ...scorableBalls]);
+            }
+        }
+
         // Respawn cue ball if pocketed
         if (cueBallPocketed) {
             setBalls(respawnCueBall(finalBalls));
@@ -260,6 +274,8 @@ export function useGame({
         player1Score,
         player2Score,
         isMoving,
+        player1PocketedBalls,
+        player2PocketedBalls,
         shoot,
         restart: initGame,
         canShoot: !isMoving && !winner,

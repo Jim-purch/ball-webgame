@@ -6,12 +6,13 @@ import { Ball, TABLE_WIDTH, TABLE_HEIGHT, BALL_RADIUS, POCKETS, POCKET_RADIUS, C
 interface PoolTableProps {
     balls: Ball[];
     onShoot: (angle: number, power: number) => void;
+    onPowerChange?: (power: number) => void;
     canShoot: boolean;
     currentPlayer: 1 | 2;
     isMyTurn: boolean;
 }
 
-export default function PoolTable({ balls, onShoot, canShoot, currentPlayer, isMyTurn }: PoolTableProps) {
+export default function PoolTable({ balls, onShoot, onPowerChange, canShoot, currentPlayer, isMyTurn }: PoolTableProps) {
     const canvasRef = useRef<HTMLCanvasElement>(null);
     const [aimAngle, setAimAngle] = useState(0);
     const [isDragging, setIsDragging] = useState(false);
@@ -165,6 +166,47 @@ export default function PoolTable({ balls, onShoot, canShoot, currentPlayer, isM
         ctx.fill();
     }, [offsetX, offsetY]);
 
+    // Find the first ball that would be hit along the aim line
+    const findFirstHitBall = useCallback((cueBall: Ball, angle: number): { ball: Ball; hitX: number; hitY: number; distance: number } | null => {
+        const dirX = Math.cos(angle);
+        const dirY = Math.sin(angle);
+        const maxDist = Math.max(TABLE_WIDTH, TABLE_HEIGHT) * 2;
+
+        let closestHit: { ball: Ball; hitX: number; hitY: number; distance: number } | null = null;
+
+        for (const ball of balls) {
+            if (ball.pocketed || ball.type === 'cue') continue;
+
+            // Vector from cue ball to target ball
+            const cx = ball.x - cueBall.x;
+            const cy = ball.y - cueBall.y;
+
+            // Project onto aim direction
+            const proj = cx * dirX + cy * dirY;
+            if (proj <= 0) continue; // Ball is behind
+
+            // Perpendicular distance from aim line to ball center
+            const perpDist = Math.abs(cx * dirY - cy * dirX);
+
+            // Collision occurs if perpendicular distance < sum of radii
+            const collisionDist = BALL_RADIUS * 2;
+            if (perpDist >= collisionDist) continue;
+
+            // Calculate exact hit point
+            const hitDist = proj - Math.sqrt(collisionDist * collisionDist - perpDist * perpDist);
+            if (hitDist <= 0) continue;
+
+            const hitX = cueBall.x + dirX * hitDist;
+            const hitY = cueBall.y + dirY * hitDist;
+
+            if (!closestHit || hitDist < closestHit.distance) {
+                closestHit = { ball, hitX, hitY, distance: hitDist };
+            }
+        }
+
+        return closestHit;
+    }, [balls]);
+
     const drawCue = useCallback((ctx: CanvasRenderingContext2D) => {
         if (!canShoot || !isMyTurn) return;
 
@@ -174,18 +216,88 @@ export default function PoolTable({ balls, onShoot, canShoot, currentPlayer, isM
         const x = cueBall.x + offsetX;
         const y = cueBall.y + offsetY;
 
-        // Aim line
+        // Find first ball that would be hit
+        const hitResult = findFirstHitBall(cueBall, aimAngle);
+
+        // Aim line - draw to hit point or max distance
+        const aimDistance = hitResult ? hitResult.distance : 200;
         ctx.strokeStyle = 'rgba(255, 255, 255, 0.5)';
         ctx.lineWidth = 1;
         ctx.setLineDash([5, 5]);
         ctx.beginPath();
         ctx.moveTo(x, y);
         ctx.lineTo(
-            x + Math.cos(aimAngle) * 200,
-            y + Math.sin(aimAngle) * 200
+            x + Math.cos(aimAngle) * aimDistance,
+            y + Math.sin(aimAngle) * aimDistance
         );
         ctx.stroke();
         ctx.setLineDash([]);
+
+        // Draw trajectory preview for hit ball
+        if (hitResult) {
+            const hitBall = hitResult.ball;
+            const hitX = hitResult.hitX + offsetX;
+            const hitY = hitResult.hitY + offsetY;
+
+            // Draw ghost cue ball at hit position
+            ctx.strokeStyle = 'rgba(255, 255, 255, 0.3)';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.arc(hitX, hitY, BALL_RADIUS, 0, Math.PI * 2);
+            ctx.stroke();
+
+            // Calculate target ball's predicted direction after hit
+            const targetBallX = hitBall.x + offsetX;
+            const targetBallY = hitBall.y + offsetY;
+
+            // Direction from hit position to target ball center
+            const dx = hitBall.x - hitResult.hitX;
+            const dy = hitBall.y - hitResult.hitY;
+            const dist = Math.sqrt(dx * dx + dy * dy);
+            const normX = dx / dist;
+            const normY = dy / dist;
+
+            // Draw predicted trajectory of target ball
+            const trajectoryLength = 80;
+            ctx.strokeStyle = 'rgba(255, 200, 0, 0.7)';
+            ctx.lineWidth = 2;
+            ctx.setLineDash([3, 3]);
+            ctx.beginPath();
+            ctx.moveTo(targetBallX, targetBallY);
+            ctx.lineTo(
+                targetBallX + normX * trajectoryLength,
+                targetBallY + normY * trajectoryLength
+            );
+            ctx.stroke();
+            ctx.setLineDash([]);
+
+            // Draw arrow head
+            const arrowSize = 8;
+            const arrowX = targetBallX + normX * trajectoryLength;
+            const arrowY = targetBallY + normY * trajectoryLength;
+            const arrowAngle = Math.atan2(normY, normX);
+
+            ctx.fillStyle = 'rgba(255, 200, 0, 0.8)';
+            ctx.beginPath();
+            ctx.moveTo(arrowX, arrowY);
+            ctx.lineTo(
+                arrowX - arrowSize * Math.cos(arrowAngle - Math.PI / 6),
+                arrowY - arrowSize * Math.sin(arrowAngle - Math.PI / 6)
+            );
+            ctx.lineTo(
+                arrowX - arrowSize * Math.cos(arrowAngle + Math.PI / 6),
+                arrowY - arrowSize * Math.sin(arrowAngle + Math.PI / 6)
+            );
+            ctx.closePath();
+            ctx.fill();
+
+            // Highlight the target ball
+            ctx.strokeStyle = 'rgba(255, 200, 0, 0.5)';
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            ctx.arc(targetBallX, targetBallY, BALL_RADIUS + 3, 0, Math.PI * 2);
+            ctx.stroke();
+        }
 
         // Cue stick
         const cueLength = 250;
@@ -224,7 +336,7 @@ export default function PoolTable({ balls, onShoot, canShoot, currentPlayer, isM
         ctx.beginPath();
         ctx.arc(cueStartX, cueStartY, 4, 0, Math.PI * 2);
         ctx.fill();
-    }, [canShoot, isMyTurn, getCueBall, aimAngle, power, offsetX, offsetY]);
+    }, [canShoot, isMyTurn, getCueBall, aimAngle, power, offsetX, offsetY, findFirstHitBall]);
 
     useEffect(() => {
         const canvas = canvasRef.current;
@@ -265,7 +377,9 @@ export default function PoolTable({ balls, onShoot, canShoot, currentPlayer, isM
             const dx = x - dragStart.x;
             const dy = y - dragStart.y;
             const dragDist = Math.sqrt(dx * dx + dy * dy);
-            setPower(Math.min(1, dragDist / 100));
+            const newPower = Math.min(1, dragDist / 100);
+            setPower(newPower);
+            onPowerChange?.(newPower);
         } else {
             setAimAngle(Math.atan2(y - ballY, x - ballX));
         }
@@ -288,6 +402,7 @@ export default function PoolTable({ balls, onShoot, canShoot, currentPlayer, isM
         }
         setIsDragging(false);
         setPower(0);
+        onPowerChange?.(0);
     };
 
     return (

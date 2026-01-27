@@ -8,6 +8,7 @@ import PowerBar from '@/components/PowerBar';
 import PlayerInfo from '@/components/PlayerInfo';
 import GameMenu from '@/components/GameMenu';
 import WinnerModal from '@/components/WinnerModal';
+import Scoreboard from '@/components/Scoreboard';
 
 // Dynamically import PoolTable to avoid SSR issues with canvas
 const PoolTable = dynamic(() => import('@/components/PoolTable'), {
@@ -38,6 +39,8 @@ function GameContent() {
         player1Score,
         player2Score,
         isMoving,
+        player1PocketedBalls,
+        player2PocketedBalls,
         shoot,
         restart,
         canShoot,
@@ -110,13 +113,21 @@ function GameContent() {
             </div>
 
             {/* Game Table */}
-            <div className="relative">
+            <div className="relative flex gap-4">
                 <PoolTable
                     balls={balls}
                     onShoot={handleShoot}
+                    onPowerChange={setPower}
                     canShoot={canShoot}
                     currentPlayer={currentPlayer}
                     isMyTurn={isMyTurn}
+                />
+                <Scoreboard
+                    player1PocketedBalls={player1PocketedBalls}
+                    player2PocketedBalls={player2PocketedBalls}
+                    player1Name="玩家 1"
+                    player2Name={mode === 'ai' ? 'AI 对手' : '玩家 2'}
+                    isAI={mode === 'ai'}
                 />
             </div>
 
