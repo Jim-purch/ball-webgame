@@ -76,29 +76,33 @@ function GameContent() {
             }
 
             // Arrow keys control the spin/hit point
-            const spinStep = 0.2;
-            switch (e.key) {
-                case 'ArrowUp':
-                    e.preventDefault(); // Prevent page scroll
-                    setSpin(prev => ({ ...prev, y: Math.min(1, prev.y + spinStep) }));
-                    break;
-                case 'ArrowDown':
-                    e.preventDefault(); // Prevent page scroll
-                    setSpin(prev => ({ ...prev, y: Math.max(-1, prev.y - spinStep) }));
-                    break;
-                case 'ArrowLeft':
-                    e.preventDefault(); // Prevent page scroll
-                    setSpin(prev => ({ ...prev, x: Math.max(-1, prev.x - spinStep) }));
-                    break;
-                case 'ArrowRight':
-                    e.preventDefault(); // Prevent page scroll
-                    setSpin(prev => ({ ...prev, x: Math.min(1, prev.x + spinStep) }));
-                    break;
+            // Check if it's an arrow key first, then preventDefault immediately
+            const arrowKeys = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'];
+            if (arrowKeys.includes(e.key)) {
+                e.preventDefault(); // Prevent page scroll - must be called early
+                e.stopPropagation(); // Stop event from bubbling
+
+                const spinStep = 0.2;
+                switch (e.key) {
+                    case 'ArrowUp':
+                        setSpin(prev => ({ ...prev, y: Math.min(1, prev.y + spinStep) }));
+                        break;
+                    case 'ArrowDown':
+                        setSpin(prev => ({ ...prev, y: Math.max(-1, prev.y - spinStep) }));
+                        break;
+                    case 'ArrowLeft':
+                        setSpin(prev => ({ ...prev, x: Math.max(-1, prev.x - spinStep) }));
+                        break;
+                    case 'ArrowRight':
+                        setSpin(prev => ({ ...prev, x: Math.min(1, prev.x + spinStep) }));
+                        break;
+                }
             }
         };
 
-        window.addEventListener('keydown', handleKeyDown);
-        return () => window.removeEventListener('keydown', handleKeyDown);
+        // Use capture: true to intercept the event before it bubbles
+        window.addEventListener('keydown', handleKeyDown, { capture: true });
+        return () => window.removeEventListener('keydown', handleKeyDown, { capture: true });
     }, [menuOpen]);
 
     const getBallTypeLabel = (type: 'solids' | 'stripes' | null) => {
@@ -203,7 +207,7 @@ function GameContent() {
 
             {/* Instructions */}
             <div className="mt-6 text-center text-gray-500 text-sm">
-                <p>🎯 移动鼠标瞄准 | 🖱️ 拖拽或滚轮调节力度(5%) | ⌨️ ESC打开菜单 | 🚫 右键取消击球</p>
+                <p>🎯 移动鼠标瞄准 | 🖱️ 拖拽或滚轮调节力度(5%) | ⬆️⬇️⬅️➡️ 方向键调节击球点 | ⌨️ ESC打开菜单 | 🚫 右键取消击球</p>
             </div>
 
             {/* Modals */}

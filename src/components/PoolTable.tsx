@@ -489,9 +489,9 @@ export default function PoolTable({ balls, onShoot, onPowerChange, canShoot, cur
         }
     };
 
-    const handleWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
+    const handleWheel = useCallback((e: WheelEvent) => {
         if (!canShoot || !isMyTurn || isDragging) return;
-        e.preventDefault();
+        e.preventDefault(); // This works because we use { passive: false }
 
         // Scroll up = more power, scroll down = less power
         const delta = e.deltaY < 0 ? 0.05 : -0.05;
@@ -500,7 +500,16 @@ export default function PoolTable({ balls, onShoot, onPowerChange, canShoot, cur
 
         setPower(newPower);
         onPowerChange?.(newPower);
-    };
+    }, [canShoot, isMyTurn, isDragging, externalPower, power, onPowerChange]);
+
+    // Use native event listener with passive: false to properly prevent page scrolling
+    useEffect(() => {
+        const canvas = canvasRef.current;
+        if (!canvas) return;
+
+        canvas.addEventListener('wheel', handleWheel, { passive: false });
+        return () => canvas.removeEventListener('wheel', handleWheel);
+    }, [handleWheel]);
 
     return (
         <div className="relative">
@@ -513,7 +522,7 @@ export default function PoolTable({ balls, onShoot, onPowerChange, canShoot, cur
                 onMouseUp={handleMouseUp}
                 onMouseLeave={handleMouseUp}
                 onContextMenu={handleContextMenu}
-                onWheel={handleWheel}
+
                 style={{ cursor: canShoot && isMyTurn ? 'crosshair' : 'default' }}
                 className="rounded-lg shadow-2xl"
             />
