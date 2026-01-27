@@ -18,15 +18,20 @@ export default function Scoreboard({
     isAI = false,
 }: ScoreboardProps) {
     const renderBalls = (balls: Ball[]) => {
-        if (balls.length === 0) {
+        // Deduplicate balls by ID
+        const uniqueBalls = balls.filter((ball, index, self) =>
+            index === self.findIndex(b => b.id === ball.id)
+        );
+
+        if (uniqueBalls.length === 0) {
             return <span className="text-gray-500 text-xs">暂无进球</span>;
         }
         return (
-            <div className="flex flex-wrap gap-1">
-                {balls.map((ball, index) => (
+            <div className="flex flex-wrap gap-1 max-w-[160px]">
+                {uniqueBalls.map((ball) => (
                     <div
-                        key={`${ball.id}-${index}`}
-                        className="w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-bold shadow-md"
+                        key={ball.id}
+                        className="w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-bold shadow-md flex-shrink-0"
                         style={{
                             background: ball.type === 'stripe'
                                 ? `linear-gradient(180deg, white 30%, ${ball.color} 30%, ${ball.color} 70%, white 70%)`

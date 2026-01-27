@@ -153,7 +153,7 @@ function GameContent() {
                     )}
                 </div>
 
-                <PowerBar power={power} />
+                <PowerBar power={power} onPowerChange={setPower} disabled={!canShoot || !isMyTurn} />
 
                 <button
                     onClick={() => setMenuOpen(true)}
@@ -165,7 +165,7 @@ function GameContent() {
 
             {/* Instructions */}
             <div className="mt-6 text-center text-gray-500 text-sm">
-                <p>🎯 移动鼠标瞄准 | 🖱️ 按住并拖拽蓄力 | ✋ 松开击球</p>
+                <p>🎯 移动鼠标瞄准 | 🖱️ 拖拽蓄力击球 | 📊 点击力度条预设后单击击球 | 🚫 右键取消击球</p>
             </div>
 
             {/* Modals */}

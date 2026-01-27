@@ -278,18 +278,19 @@ export default function PoolTable({ balls, onShoot, onPowerChange, canShoot, cur
             ctx.stroke();
 
             // Calculate target ball's predicted direction after hit
-            // Using EXACT same calculation as physics.ts (lines 345-385)
+            // The collision normal must match physics.ts exactly
             const targetBallX = hitBall.x + offsetX;
             const targetBallY = hitBall.y + offsetY;
 
-            // Collision normal: vector from cue ball center to target ball center (same as physics.ts)
-            // In physics.ts: dx = balls[j].x - balls[i].x, where balls[j] is target, balls[i] is cue
-            // hitResult.hitX/Y is cue ball center position at collision time
+            // Collision normal: vector from cue ball center to target ball center
+            // At collision time in physics.ts, balls are touching at BALL_RADIUS * 2 distance
+            // Use the target ball position minus hit position (cue ball at collision)
             const dx = hitBall.x - hitResult.hitX;
             const dy = hitBall.y - hitResult.hitY;
-            const dist = Math.sqrt(dx * dx + dy * dy);
-            const nx = dx / dist;
-            const ny = dy / dist;
+            // Normalize using BALL_RADIUS * 2 which is the collision distance
+            const collisionDist = BALL_RADIUS * 2;
+            const nx = dx / collisionDist;
+            const ny = dy / collisionDist;
 
             // Calculate cue ball velocity at impact
             const cueBall = getCueBall();
@@ -455,6 +456,12 @@ export default function PoolTable({ balls, onShoot, onPowerChange, canShoot, cur
         const rect = canvasRef.current?.getBoundingClientRect();
         if (!rect) return;
 
+        // If power is pre-set via PowerBar, shoot immediately on click
+        if (externalPower && externalPower > 0.1) {
+            onShoot(aimAngle, externalPower);
+            return;
+        }
+
         setIsDragging(true);
         setDragStart({ x: e.clientX - rect.left, y: e.clientY - rect.top });
         setPower(0);
@@ -469,6 +476,16 @@ export default function PoolTable({ balls, onShoot, onPowerChange, canShoot, cur
         onPowerChange?.(0);
     };
 
+    const handleContextMenu = (e: React.MouseEvent<HTMLCanvasElement>) => {
+        e.preventDefault();
+        // Cancel shot when right-clicking during drag
+        if (isDragging) {
+            setIsDragging(false);
+            setPower(0);
+            onPowerChange?.(0);
+        }
+    };
+
     return (
         <div className="relative">
             <canvas
@@ -479,6 +496,7 @@ export default function PoolTable({ balls, onShoot, onPowerChange, canShoot, cur
                 onMouseDown={handleMouseDown}
                 onMouseUp={handleMouseUp}
                 onMouseLeave={handleMouseUp}
+                onContextMenu={handleContextMenu}
                 style={{ cursor: canShoot && isMyTurn ? 'crosshair' : 'default' }}
                 className="rounded-lg shadow-2xl"
             />

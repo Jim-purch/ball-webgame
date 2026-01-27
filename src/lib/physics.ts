@@ -23,8 +23,8 @@ export const POCKETS = [
 ];
 
 // Pocket jaw/corner configuration for realistic ball interactions
-export const POCKET_JAW_RADIUS = 4; // Reduced: smaller jaw corners for less interference
-export const POCKET_CUT_DEPTH = 3; // Reduced: jaws further from pocket center
+export const POCKET_JAW_RADIUS = 2; // Very small: minimal jaw collision
+export const POCKET_CUT_DEPTH = 1; // Minimal: jaws at edge of pocket
 
 // Calculate jaw points for each pocket (rounded corner positions)
 // Each pocket has two jaw points where balls can realistically bounce
@@ -480,8 +480,9 @@ export function updatePhysics(balls: Ball[]): PhysicsResult {
             const dy = ball.y - pocket.y;
             const dist = Math.sqrt(dx * dx + dy * dy);
 
-            // Ball is pocketed when its center is within pocket radius
-            if (dist < POCKET_RADIUS) {
+            // Ball is pocketed when it's mostly within pocket area (more lenient)
+            // Add half ball radius to make pocketing easier when ball is on edge
+            if (dist < POCKET_RADIUS + BALL_RADIUS * 0.5) {
                 pocketedBalls.push(ball);
                 return { ...ball, pocketed: true, vx: 0, vy: 0, spinX: 0, spinY: 0 };
             }
