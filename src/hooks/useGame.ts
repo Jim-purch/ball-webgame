@@ -4,6 +4,7 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 import {
     Ball,
     Spin,
+    GameType,
     createEightBallBalls,
     createNineBallBalls,
     createSnookerBalls,
@@ -13,6 +14,11 @@ import {
     respawnCueBall,
     ballsToBallStates,
     ballStatesToBalls,
+    getDZoneBounds,
+    getTableDimensions,
+    TABLE_WIDTH,
+    TABLE_HEIGHT,
+    BALL_RADIUS,
 } from '@/lib/physics';
 import { GameState, BallState } from '@/lib/supabase';
 import { calculateAIShot, getValidTargetBalls, AIDifficulty } from '@/lib/ai';
@@ -52,6 +58,12 @@ export function useGame({
     const firstHitBallRef = useRef<Ball | null>(null);
     const railContactRef = useRef<boolean>(false);
 
+    // Ball-in-hand state for foul handling
+    // 'full' = can place anywhere (8-ball, 9-ball fouls)
+    // 'd-zone' = can only place in D-zone (snooker fouls)
+    // null = normal play
+    const [ballInHand, setBallInHand] = useState<'full' | 'd-zone' | null>(null);
+
     // Initialize game
     const initGame = useCallback(() => {
         let initialBalls: Ball[];
@@ -79,6 +91,18 @@ export function useGame({
         setPlayer2PocketedBalls([]);
         setSnookerTarget('red');
         setSnookerClearanceOrder(0);
+
+        // For snooker, player must place cue ball in D-zone at start
+        if (gameType === 'snooker') {
+            setBallInHand('d-zone');
+            // Move cue ball off-table until placed
+            setBalls(prev => prev.map(b =>
+                b.type === 'cue' ? { ...b, x: -100, y: -100 } : b
+            ));
+        } else {
+            setBallInHand(null);
+        }
+
         lastPocketedRef.current = [];
     }, [gameType]);
 
@@ -243,9 +267,15 @@ export function useGame({
                 keepTurn = pocketedOwn && !isFoul;
             }
 
-            // Respawn cue ball if pocketed
-            if (cueBallPocketed) {
-                updatedBalls = respawnCueBall(updatedBalls);
+            // Handle ball-in-hand on foul (don't auto-respawn, let player place)
+            if (cueBallPocketed || isFoul) {
+                if (cueBallPocketed) {
+                    // Mark cue ball as not pocketed but needing placement
+                    updatedBalls = updatedBalls.map(b =>
+                        b.type === 'cue' ? { ...b, pocketed: false, x: -100, y: -100, vx: 0, vy: 0 } : b
+                    );
+                }
+                setBallInHand('full'); // 8-ball allows placement anywhere
                 setBalls(updatedBalls);
             }
 
@@ -314,9 +344,14 @@ export function useGame({
                 );
             }
 
-            // Respawn cue ball if pocketed
-            if (cueBallPocketed) {
-                updatedBalls = respawnCueBall(updatedBalls);
+            // Handle ball-in-hand on foul
+            if (cueBallPocketed || isFoul) {
+                if (cueBallPocketed) {
+                    updatedBalls = updatedBalls.map(b =>
+                        b.type === 'cue' ? { ...b, pocketed: false, x: -100, y: -100, vx: 0, vy: 0 } : b
+                    );
+                }
+                setBallInHand('full'); // 9-ball allows placement anywhere
             }
             setBalls(updatedBalls);
 
@@ -469,9 +504,14 @@ export function useGame({
             setSnookerTarget(newSnookerTarget);
             setSnookerClearanceOrder(newClearanceOrder);
 
-            // Respawn cue ball if pocketed
-            if (cueBallPocketed) {
-                updatedBalls = respawnCueBall(updatedBalls);
+            // Handle ball-in-hand on foul (snooker uses D-zone)
+            if (cueBallPocketed || isFoul) {
+                if (cueBallPocketed) {
+                    updatedBalls = updatedBalls.map(b =>
+                        b.type === 'cue' ? { ...b, pocketed: false, x: -100, y: -100, vx: 0, vy: 0 } : b
+                    );
+                }
+                setBallInHand('d-zone'); // Snooker uses D-zone only
             }
             setBalls(updatedBalls);
 
@@ -498,14 +538,52 @@ export function useGame({
     }, [gameType, currentPlayer, player1Type, player2Type, isBreak, snookerTarget, snookerClearanceOrder, player1Score, player2Score]);
 
     const shoot = useCallback((angle: number, power: number, spin?: Spin) => {
-        if (isMoving || winner) return;
+        if (isMoving || winner || ballInHand) return; // Can't shoot during ball-in-hand
 
         lastPocketedRef.current = [];
         firstHitBallRef.current = null;
         railContactRef.current = false;
         setBalls(prevBalls => shootBall(prevBalls, angle, power, spin));
         setIsMoving(true);
-    }, [isMoving, winner]);
+    }, [isMoving, winner, ballInHand]);
+
+    // Place cue ball during ball-in-hand
+    const placeCueBall = useCallback((x: number, y: number) => {
+        if (!ballInHand) return false;
+
+        // Validate position based on ball-in-hand type
+        if (ballInHand === 'd-zone') {
+            const dZone = getDZoneBounds(gameType);
+            if (!dZone.isInDZone(x, y)) return false;
+        }
+
+        // Check for collision with other balls
+        const dims = getTableDimensions(gameType);
+        const ballRadius = dims.ballRadius;
+
+        // Ensure within table bounds
+        if (x < ballRadius || x > dims.width - ballRadius ||
+            y < ballRadius || y > dims.height - ballRadius) {
+            return false;
+        }
+
+        // Check collision with other balls
+        const hasCollision = balls.some(b => {
+            if (b.type === 'cue' || b.pocketed) return false;
+            const dx = b.x - x;
+            const dy = b.y - y;
+            return Math.sqrt(dx * dx + dy * dy) < ballRadius * 2;
+        });
+
+        if (hasCollision) return false;
+
+        // Place the cue ball
+        setBalls(prevBalls => prevBalls.map(b =>
+            b.type === 'cue' ? { ...b, x, y, vx: 0, vy: 0, pocketed: false } : b
+        ));
+        setBallInHand(null);
+        return true;
+    }, [ballInHand, balls, gameType]);
 
     // AI turn
     useEffect(() => {
@@ -554,8 +632,11 @@ export function useGame({
         player2PocketedBalls,
         snookerTarget,
         snookerClearanceOrder,
+        ballInHand,
+        gameType,
         shoot,
+        placeCueBall,
         restart: initGame,
-        canShoot: !isMoving && !winner,
+        canShoot: !isMoving && !winner && !ballInHand,
     };
 }

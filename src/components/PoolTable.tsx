@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useRef, useEffect, useState, useCallback } from 'react';
-import { Ball, TABLE_WIDTH, TABLE_HEIGHT, BALL_RADIUS, POCKETS, POCKET_RADIUS, CUSHION_WIDTH, POCKET_JAWS, POCKET_JAW_RADIUS } from '@/lib/physics';
+import { Ball, TABLE_WIDTH, TABLE_HEIGHT, BALL_RADIUS, POCKETS, POCKET_RADIUS, CUSHION_WIDTH, POCKET_JAWS, POCKET_JAW_RADIUS, getTableDimensions, getDZoneBounds, GameType } from '@/lib/physics';
 
 interface PoolTableProps {
     balls: Ball[];
@@ -12,26 +12,48 @@ interface PoolTableProps {
     isMyTurn: boolean;
     spin?: { x: number; y: number };
     power?: number;
+    gameType?: GameType;
+    ballInHand?: 'full' | 'd-zone' | null;
+    onPlaceCueBall?: (x: number, y: number) => boolean;
 }
 
-export default function PoolTable({ balls, onShoot, onPowerChange, canShoot, currentPlayer, isMyTurn, spin, power: externalPower }: PoolTableProps) {
+export default function PoolTable({
+    balls,
+    onShoot,
+    onPowerChange,
+    canShoot,
+    currentPlayer,
+    isMyTurn,
+    spin,
+    power: externalPower,
+    gameType = 'eight-ball',
+    ballInHand,
+    onPlaceCueBall
+}: PoolTableProps) {
     const canvasRef = useRef<HTMLCanvasElement>(null);
     const [aimAngle, setAimAngle] = useState(0);
     const [isDragging, setIsDragging] = useState(false);
     const [dragStart, setDragStart] = useState({ x: 0, y: 0 });
     const [power, setPower] = useState(0);
 
-    const scale = 1;
-    const offsetX = CUSHION_WIDTH;
-    const offsetY = CUSHION_WIDTH;
+    // Get dynamic table dimensions based on game type
+    const tableDims = getTableDimensions(gameType);
+    const tableWidth = tableDims.width;
+    const tableHeight = tableDims.height;
+    const ballRadius = tableDims.ballRadius;
+    const pocketRadius = tableDims.pocketRadius;
+    const cushionWidth = tableDims.cushionWidth;
+
+    const offsetX = cushionWidth;
+    const offsetY = cushionWidth;
 
     const getCueBall = useCallback(() => {
         return balls.find(b => b.type === 'cue' && !b.pocketed);
     }, [balls]);
 
     const drawTable = useCallback((ctx: CanvasRenderingContext2D) => {
-        const totalWidth = TABLE_WIDTH + CUSHION_WIDTH * 2;
-        const totalHeight = TABLE_HEIGHT + CUSHION_WIDTH * 2;
+        const totalWidth = tableWidth + cushionWidth * 2;
+        const totalHeight = tableHeight + cushionWidth * 2;
 
         // Outer frame (wood)
         const woodGradient = ctx.createLinearGradient(0, 0, totalWidth, totalHeight);
@@ -46,28 +68,81 @@ export default function PoolTable({ balls, onShoot, onPowerChange, canShoot, cur
 
         // Inner cushions
         ctx.fillStyle = '#2E8B57';
-        ctx.fillRect(CUSHION_WIDTH - 5, CUSHION_WIDTH - 5, TABLE_WIDTH + 10, TABLE_HEIGHT + 10);
+        ctx.fillRect(cushionWidth - 5, cushionWidth - 5, tableWidth + 10, tableHeight + 10);
 
         // Table felt
         const feltGradient = ctx.createRadialGradient(
             totalWidth / 2, totalHeight / 2, 0,
-            totalWidth / 2, totalHeight / 2, TABLE_WIDTH / 2
+            totalWidth / 2, totalHeight / 2, tableWidth / 2
         );
         feltGradient.addColorStop(0, '#228B22');
         feltGradient.addColorStop(1, '#006400');
 
         ctx.fillStyle = feltGradient;
-        ctx.fillRect(CUSHION_WIDTH, CUSHION_WIDTH, TABLE_WIDTH, TABLE_HEIGHT);
+        ctx.fillRect(cushionWidth, cushionWidth, tableWidth, tableHeight);
 
-        // Draw pocket holes with jaw details
-        POCKETS.forEach((pocket, index) => {
+        // Draw D-zone for snooker
+        if (gameType === 'snooker') {
+            const dZone = getDZoneBounds(gameType);
+
+            // Draw baulk line
+            ctx.strokeStyle = 'rgba(255, 255, 255, 0.5)';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.moveTo(dZone.baulkLineX + offsetX, offsetY);
+            ctx.lineTo(dZone.baulkLineX + offsetX, tableHeight + offsetY);
+            ctx.stroke();
+
+            // Draw D semicircle
+            ctx.beginPath();
+            ctx.arc(
+                dZone.baulkLineX + offsetX,
+                dZone.centerY + offsetY,
+                dZone.radius,
+                Math.PI / 2,    // Start from bottom
+                -Math.PI / 2,   // End at top (arc goes left)
+                false
+            );
+            ctx.stroke();
+
+            // Highlight D-zone when placing ball
+            if (ballInHand === 'd-zone') {
+                ctx.fillStyle = 'rgba(255, 255, 100, 0.2)';
+                ctx.beginPath();
+                ctx.arc(
+                    dZone.baulkLineX + offsetX,
+                    dZone.centerY + offsetY,
+                    dZone.radius,
+                    Math.PI / 2,
+                    -Math.PI / 2,
+                    false
+                );
+                ctx.lineTo(offsetX, dZone.centerY - dZone.radius + offsetY);
+                ctx.lineTo(offsetX, dZone.centerY + dZone.radius + offsetY);
+                ctx.closePath();
+                ctx.fill();
+            }
+        }
+
+        // Dynamic pocket positions based on table size
+        const pockets = [
+            { x: 0, y: 0 },
+            { x: tableWidth / 2, y: 0 },
+            { x: tableWidth, y: 0 },
+            { x: 0, y: tableHeight },
+            { x: tableWidth / 2, y: tableHeight },
+            { x: tableWidth, y: tableHeight },
+        ];
+
+        // Draw pocket holes
+        pockets.forEach((pocket, index) => {
             // Main pocket hole (dark center)
             ctx.fillStyle = '#000000';
             ctx.beginPath();
             ctx.arc(
                 pocket.x + offsetX,
                 pocket.y + offsetY,
-                POCKET_RADIUS,
+                pocketRadius,
                 0,
                 Math.PI * 2
             );
@@ -79,20 +154,38 @@ export default function PoolTable({ balls, onShoot, onPowerChange, canShoot, cur
             ctx.stroke();
 
             // Draw jaw points (the rounded corners of pocket)
-            const jaws = POCKET_JAWS[index];
-            ctx.fillStyle = '#2a2a2a'; // Slightly lighter than pocket hole
+            const isSidePocket = index === 1 || index === 4;
+            const isTop = pocket.y === 0;
+            const isLeft = pocket.x === 0;
+            const jawRadius = 2;
+            const jawOffset = pocketRadius + jawRadius * 0.5;
+
+            let jaws: { x: number; y: number }[];
+            if (isSidePocket) {
+                jaws = [
+                    { x: pocket.x - jawOffset, y: pocket.y + (isTop ? 1 : -1) },
+                    { x: pocket.x + jawOffset, y: pocket.y + (isTop ? 1 : -1) }
+                ];
+            } else {
+                const xDir = isLeft ? 1 : -1;
+                const yDir = isTop ? 1 : -1;
+                jaws = [
+                    { x: pocket.x + xDir * 1, y: pocket.y + jawOffset * yDir },
+                    { x: pocket.x + jawOffset * xDir, y: pocket.y + yDir * 1 }
+                ];
+            }
+
+            ctx.fillStyle = '#2a2a2a';
             jaws.forEach(jaw => {
                 ctx.beginPath();
                 ctx.arc(
                     jaw.x + offsetX,
                     jaw.y + offsetY,
-                    POCKET_JAW_RADIUS,
+                    jawRadius,
                     0,
                     Math.PI * 2
                 );
                 ctx.fill();
-
-                // Highlight edge of jaw for visibility
                 ctx.strokeStyle = '#3a3a3a';
                 ctx.lineWidth = 1;
                 ctx.stroke();
@@ -110,11 +203,11 @@ export default function PoolTable({ balls, onShoot, onPowerChange, canShoot, cur
         longRailPositions.forEach(pos => {
             // Top
             ctx.beginPath();
-            ctx.arc(offsetX + TABLE_WIDTH * pos, CUSHION_WIDTH / 2, 4, 0, Math.PI * 2);
+            ctx.arc(offsetX + tableWidth * pos, cushionWidth / 2, 4, 0, Math.PI * 2);
             ctx.fill();
             // Bottom
             ctx.beginPath();
-            ctx.arc(offsetX + TABLE_WIDTH * pos, TABLE_HEIGHT + CUSHION_WIDTH * 1.5, 4, 0, Math.PI * 2);
+            ctx.arc(offsetX + tableWidth * pos, tableHeight + cushionWidth * 1.5, 4, 0, Math.PI * 2);
             ctx.fill();
         });
 
@@ -122,14 +215,14 @@ export default function PoolTable({ balls, onShoot, onPowerChange, canShoot, cur
         shortRailPositions.forEach(pos => {
             // Left
             ctx.beginPath();
-            ctx.arc(CUSHION_WIDTH / 2, offsetY + TABLE_HEIGHT * pos, 4, 0, Math.PI * 2);
+            ctx.arc(cushionWidth / 2, offsetY + tableHeight * pos, 4, 0, Math.PI * 2);
             ctx.fill();
             // Right
             ctx.beginPath();
-            ctx.arc(TABLE_WIDTH + CUSHION_WIDTH * 1.5, offsetY + TABLE_HEIGHT * pos, 4, 0, Math.PI * 2);
+            ctx.arc(tableWidth + cushionWidth * 1.5, offsetY + tableHeight * pos, 4, 0, Math.PI * 2);
             ctx.fill();
         });
-    }, [offsetX, offsetY]);
+    }, [tableWidth, tableHeight, cushionWidth, pocketRadius, offsetX, offsetY, gameType, ballInHand]);
 
     const drawBall = useCallback((ctx: CanvasRenderingContext2D, ball: Ball) => {
         if (ball.pocketed) return;
@@ -454,10 +547,26 @@ export default function PoolTable({ balls, onShoot, onPowerChange, canShoot, cur
     };
 
     const handleMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
-        if (!canShoot || !isMyTurn) return;
+        // Ignore right-click
+        if (e.button === 2) return;
 
         const rect = canvasRef.current?.getBoundingClientRect();
         if (!rect) return;
+
+        const clickX = e.clientX - rect.left - offsetX;
+        const clickY = e.clientY - rect.top - offsetY;
+
+        // Handle ball-in-hand placement
+        if (ballInHand && onPlaceCueBall && isMyTurn) {
+            const placed = onPlaceCueBall(clickX, clickY);
+            if (placed) {
+                return; // Ball placed successfully
+            }
+            // If placement failed (invalid position), don't do anything
+            return;
+        }
+
+        if (!canShoot || !isMyTurn) return;
 
         // If power is pre-set via PowerBar, shoot immediately on click
         if (externalPower && externalPower > 0.1) {
@@ -481,11 +590,21 @@ export default function PoolTable({ balls, onShoot, onPowerChange, canShoot, cur
 
     const handleContextMenu = (e: React.MouseEvent<HTMLCanvasElement>) => {
         e.preventDefault();
+        e.stopPropagation();
         // Cancel shot when right-clicking during drag
         if (isDragging) {
             setIsDragging(false);
             setPower(0);
             onPowerChange?.(0);
+        }
+    };
+
+    // Separate mouse leave handler - only cancel drag, don't reset power or trigger shot
+    const handleMouseLeave = () => {
+        if (isDragging) {
+            // Cancel the drag but preserve the power setting from PowerBar
+            setIsDragging(false);
+            // Don't call onShoot or reset power - user can re-enter and continue
         }
     };
 
@@ -515,20 +634,27 @@ export default function PoolTable({ balls, onShoot, onPowerChange, canShoot, cur
         <div className="relative">
             <canvas
                 ref={canvasRef}
-                width={TABLE_WIDTH + CUSHION_WIDTH * 2}
-                height={TABLE_HEIGHT + CUSHION_WIDTH * 2}
+                width={tableWidth + cushionWidth * 2}
+                height={tableHeight + cushionWidth * 2}
                 onMouseMove={handleMouseMove}
                 onMouseDown={handleMouseDown}
                 onMouseUp={handleMouseUp}
-                onMouseLeave={handleMouseUp}
+                onMouseLeave={handleMouseLeave}
                 onContextMenu={handleContextMenu}
 
-                style={{ cursor: canShoot && isMyTurn ? 'crosshair' : 'default' }}
+                style={{ cursor: ballInHand ? 'pointer' : (canShoot && isMyTurn ? 'crosshair' : 'default') }}
                 className="rounded-lg shadow-2xl"
             />
-            {!canShoot && (
+            {!canShoot && !ballInHand && (
                 <div className="absolute inset-0 flex items-center justify-center bg-black/20 rounded-lg">
                     <span className="text-white text-lg font-semibold animate-pulse">等待球停止...</span>
+                </div>
+            )}
+            {ballInHand && (
+                <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+                    <div className="bg-yellow-500/90 text-black px-4 py-2 rounded-lg font-semibold shadow-lg">
+                        {ballInHand === 'd-zone' ? '点击D区内放置白球' : '点击球台任意位置放置白球'}
+                    </div>
                 </div>
             )}
         </div>

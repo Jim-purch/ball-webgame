@@ -1,11 +1,73 @@
 import { BallState, GameState } from './supabase';
 
-// Table dimensions (in pixels - will be scaled for canvas)
+// Game type for table dimensions
+export type GameType = 'eight-ball' | 'nine-ball' | 'snooker';
+
+// Table dimensions by game type (in pixels)
+export interface TableDimensions {
+    width: number;
+    height: number;
+    ballRadius: number;
+    pocketRadius: number;
+    cushionWidth: number;
+}
+
+export function getTableDimensions(gameType: GameType): TableDimensions {
+    switch (gameType) {
+        case 'snooker':
+            // Snooker table is 12ft x 6ft, proportionally larger with smaller balls
+            return {
+                width: 960,
+                height: 480,
+                ballRadius: 10,
+                pocketRadius: 18,
+                cushionWidth: 30,
+            };
+        default:
+            // 8-ball and 9-ball use standard 9ft x 4.5ft table
+            return {
+                width: 800,
+                height: 400,
+                ballRadius: 12,
+                pocketRadius: 20,
+                cushionWidth: 30,
+            };
+    }
+}
+
+// Default dimensions (for backward compatibility)
 export const TABLE_WIDTH = 800;
 export const TABLE_HEIGHT = 400;
 export const BALL_RADIUS = 12;
 export const POCKET_RADIUS = 20;
 export const CUSHION_WIDTH = 30;
+
+// Snooker D-Zone constants (for cue ball placement after fouls)
+// D-zone is a semicircle at the baulk line end of the table
+export function getDZoneBounds(gameType: GameType) {
+    const dims = getTableDimensions(gameType);
+    // Baulk line is at ~20% of table length from left
+    const baulkLineX = dims.width * 0.2;
+    // D-zone radius is about 18% of table height (matches ball positions)
+    const dZoneRadius = dims.height * 0.18;
+    // D-zone center is on the baulk line, centered vertically
+    const dZoneCenterY = dims.height / 2;
+
+    return {
+        baulkLineX,
+        centerY: dZoneCenterY,
+        radius: dZoneRadius,
+        // Check if a point is within the D-zone
+        isInDZone: (x: number, y: number) => {
+            // Must be behind baulk line (left side)
+            if (x > baulkLineX) return false;
+            // Must be within the semicircle
+            const dx = x - baulkLineX;
+            const dy = y - dZoneCenterY;
+            return (dx * dx + dy * dy) <= (dZoneRadius * dZoneRadius);
+        }
+    };
+}
 
 // Physics constants
 const FRICTION = 0.985;
@@ -21,6 +83,19 @@ export const POCKETS = [
     { x: TABLE_WIDTH / 2, y: TABLE_HEIGHT },
     { x: TABLE_WIDTH, y: TABLE_HEIGHT },
 ];
+
+// Get pockets for specific game type
+export function getPockets(gameType: GameType) {
+    const dims = getTableDimensions(gameType);
+    return [
+        { x: 0, y: 0 },
+        { x: dims.width / 2, y: 0 },
+        { x: dims.width, y: 0 },
+        { x: 0, y: dims.height },
+        { x: dims.width / 2, y: dims.height },
+        { x: dims.width, y: dims.height },
+    ];
+}
 
 // Pocket jaw/corner configuration for realistic ball interactions
 export const POCKET_JAW_RADIUS = 2; // Very small: minimal jaw collision
@@ -211,11 +286,17 @@ export function createNineBallBalls(): Ball[] {
 export function createSnookerBalls(): Ball[] {
     const balls: Ball[] = [];
 
-    // Cue ball
+    // Get snooker-specific table dimensions
+    const dims = getTableDimensions('snooker');
+    const tableWidth = dims.width;
+    const tableHeight = dims.height;
+    const ballRadius = dims.ballRadius;
+
+    // Cue ball (will be placed by player in D-zone)
     balls.push({
         id: 0,
-        x: TABLE_WIDTH * 0.2,
-        y: TABLE_HEIGHT / 2,
+        x: -100, // Off-table until placed
+        y: -100,
         vx: 0,
         vy: 0,
         pocketed: false,
@@ -223,14 +304,30 @@ export function createSnookerBalls(): Ball[] {
         color: '#ffffff',
     });
 
-    // Color balls
+    // Color balls on their spots (proportional to table size)
+    // Baulk line is at 20% from left (bottom cushion in standard orientation)
+    // D zone radius is about 18% of table height
+    const baulkLineX = tableWidth * 0.2;
+    const dZoneRadius = tableHeight * 0.18;
+
+    // Official snooker ball positions:
+    // - Brown: CENTER of baulk line (middle of D)
+    // - Yellow: RIGHT corner of D (higher Y in our coords)
+    // - Green: LEFT corner of D (lower Y in our coords)
+    // Note: All three baulk balls are ON the baulk line, at D intersection points
     const colorBalls = [
-        { id: 1, x: TABLE_WIDTH * 0.25, y: TABLE_HEIGHT / 2, color: '#FFD700', value: 2 }, // Yellow
-        { id: 2, x: TABLE_WIDTH * 0.25, y: TABLE_HEIGHT * 0.33, color: '#006400', value: 3 }, // Green
-        { id: 3, x: TABLE_WIDTH * 0.25, y: TABLE_HEIGHT * 0.67, color: '#8B4513', value: 4 }, // Brown
-        { id: 4, x: TABLE_WIDTH * 0.4, y: TABLE_HEIGHT / 2, color: '#0000FF', value: 5 }, // Blue
-        { id: 5, x: TABLE_WIDTH * 0.6, y: TABLE_HEIGHT / 2, color: '#FF69B4', value: 6 }, // Pink
-        { id: 6, x: TABLE_WIDTH * 0.85, y: TABLE_HEIGHT / 2, color: '#000000', value: 7 }, // Black
+        // Brown - center of baulk line
+        { id: 1, x: baulkLineX, y: tableHeight / 2, color: '#8B4513', value: 4 },
+        // Yellow - right side of D on baulk line
+        { id: 2, x: baulkLineX, y: tableHeight / 2 + dZoneRadius, color: '#FFD700', value: 2 },
+        // Green - left side of D on baulk line
+        { id: 3, x: baulkLineX, y: tableHeight / 2 - dZoneRadius, color: '#006400', value: 3 },
+        // Blue - exact center of table
+        { id: 4, x: tableWidth * 0.5, y: tableHeight / 2, color: '#0000FF', value: 5 },
+        // Pink - pyramid spot (between center and top cushion)
+        { id: 5, x: tableWidth * 0.75, y: tableHeight / 2, color: '#FF69B4', value: 6 },
+        // Black - near top cushion (~9% from top = 91% from bottom)
+        { id: 6, x: tableWidth * 0.91, y: tableHeight / 2, color: '#000000', value: 7 },
     ];
 
     colorBalls.forEach(ball => {
@@ -247,10 +344,12 @@ export function createSnookerBalls(): Ball[] {
         });
     });
 
-    // Red balls (triangle behind pink)
-    const startX = TABLE_WIDTH * 0.65;
-    const startY = TABLE_HEIGHT / 2;
-    const spacing = BALL_RADIUS * 2.05;
+    // Red balls - triangle behind pink (apex touching pink)
+    const pinkX = tableWidth * 0.75;
+    // Apex of triangle just behind pink ball, with small gap
+    const startX = pinkX + ballRadius * 2.2;
+    const startY = tableHeight / 2;
+    const spacing = ballRadius * 2.05;
 
     let redId = 10;
     for (let row = 0; row < 5; row++) {

@@ -43,7 +43,9 @@ function GameContent() {
         isMoving,
         player1PocketedBalls,
         player2PocketedBalls,
+        ballInHand,
         shoot,
+        placeCueBall,
         restart,
         canShoot,
     } = useGame({
@@ -167,6 +169,9 @@ function GameContent() {
                     isMyTurn={isMyTurn}
                     spin={spin}
                     power={power}
+                    gameType={gameType}
+                    ballInHand={ballInHand}
+                    onPlaceCueBall={placeCueBall}
                 />
                 <Scoreboard
                     player1PocketedBalls={player1PocketedBalls}
