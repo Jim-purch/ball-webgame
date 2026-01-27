@@ -1,0 +1,403 @@
+import { BallState, GameState } from './supabase';
+
+// Table dimensions (in pixels - will be scaled for canvas)
+export const TABLE_WIDTH = 800;
+export const TABLE_HEIGHT = 400;
+export const BALL_RADIUS = 12;
+export const POCKET_RADIUS = 20;
+export const CUSHION_WIDTH = 30;
+
+// Physics constants
+const FRICTION = 0.985;
+const MIN_VELOCITY = 0.1;
+const RESTITUTION = 0.9;
+
+// Pocket positions (relative to table surface)
+export const POCKETS = [
+    { x: 0, y: 0 },
+    { x: TABLE_WIDTH / 2, y: 0 },
+    { x: TABLE_WIDTH, y: 0 },
+    { x: 0, y: TABLE_HEIGHT },
+    { x: TABLE_WIDTH / 2, y: TABLE_HEIGHT },
+    { x: TABLE_WIDTH, y: TABLE_HEIGHT },
+];
+
+export type Ball = {
+    id: number;
+    x: number;
+    y: number;
+    vx: number;
+    vy: number;
+    pocketed: boolean;
+    type: BallState['type'];
+    color: string;
+    value?: number;
+};
+
+export function createEightBallBalls(): Ball[] {
+    const balls: Ball[] = [];
+
+    // Cue ball
+    balls.push({
+        id: 0,
+        x: TABLE_WIDTH * 0.25,
+        y: TABLE_HEIGHT / 2,
+        vx: 0,
+        vy: 0,
+        pocketed: false,
+        type: 'cue',
+        color: '#ffffff',
+    });
+
+    // Rack position (triangle formation)
+    const startX = TABLE_WIDTH * 0.7;
+    const startY = TABLE_HEIGHT / 2;
+    const spacing = BALL_RADIUS * 2.1;
+
+    const ballColors = [
+        { id: 1, type: 'solid' as const, color: '#FFD700' }, // Yellow
+        { id: 2, type: 'solid' as const, color: '#0000FF' }, // Blue
+        { id: 3, type: 'solid' as const, color: '#FF0000' }, // Red
+        { id: 4, type: 'solid' as const, color: '#800080' }, // Purple
+        { id: 5, type: 'solid' as const, color: '#FFA500' }, // Orange
+        { id: 6, type: 'solid' as const, color: '#006400' }, // Green
+        { id: 7, type: 'solid' as const, color: '#8B0000' }, // Maroon
+        { id: 8, type: 'eight' as const, color: '#000000' }, // Black
+        { id: 9, type: 'stripe' as const, color: '#FFD700' },
+        { id: 10, type: 'stripe' as const, color: '#0000FF' },
+        { id: 11, type: 'stripe' as const, color: '#FF0000' },
+        { id: 12, type: 'stripe' as const, color: '#800080' },
+        { id: 13, type: 'stripe' as const, color: '#FFA500' },
+        { id: 14, type: 'stripe' as const, color: '#006400' },
+        { id: 15, type: 'stripe' as const, color: '#8B0000' },
+    ];
+
+    // Triangle rack order (8-ball in center)
+    const rackOrder = [0, 1, 2, 7, 3, 4, 8, 5, 6, 9, 10, 11, 12, 13, 14];
+    let ballIndex = 0;
+
+    for (let row = 0; row < 5; row++) {
+        for (let col = 0; col <= row; col++) {
+            const x = startX + row * spacing * Math.cos(Math.PI / 6);
+            const y = startY + (col - row / 2) * spacing;
+            const ballData = ballColors[rackOrder[ballIndex]];
+
+            balls.push({
+                id: ballData.id,
+                x,
+                y,
+                vx: 0,
+                vy: 0,
+                pocketed: false,
+                type: ballData.type,
+                color: ballData.color,
+            });
+
+            ballIndex++;
+        }
+    }
+
+    return balls;
+}
+
+export function createNineBallBalls(): Ball[] {
+    const balls: Ball[] = [];
+
+    // Cue ball
+    balls.push({
+        id: 0,
+        x: TABLE_WIDTH * 0.25,
+        y: TABLE_HEIGHT / 2,
+        vx: 0,
+        vy: 0,
+        pocketed: false,
+        type: 'cue',
+        color: '#ffffff',
+    });
+
+    const startX = TABLE_WIDTH * 0.7;
+    const startY = TABLE_HEIGHT / 2;
+    const spacing = BALL_RADIUS * 2.1;
+
+    const ballColors = [
+        { id: 1, color: '#FFD700' },
+        { id: 2, color: '#0000FF' },
+        { id: 3, color: '#FF0000' },
+        { id: 4, color: '#800080' },
+        { id: 5, color: '#FFA500' },
+        { id: 6, color: '#006400' },
+        { id: 7, color: '#8B0000' },
+        { id: 8, color: '#000000' },
+        { id: 9, color: '#FFD700' },
+    ];
+
+    // Diamond rack for 9-ball
+    const positions = [
+        { row: 0, col: 0 }, // 1 ball at front
+        { row: 1, col: -0.5 }, { row: 1, col: 0.5 },
+        { row: 2, col: -1 }, { row: 2, col: 0 }, { row: 2, col: 1 }, // 9 in center
+        { row: 3, col: -0.5 }, { row: 3, col: 0.5 },
+        { row: 4, col: 0 },
+    ];
+
+    positions.forEach((pos, index) => {
+        if (index >= ballColors.length) return;
+        const x = startX + pos.row * spacing * Math.cos(Math.PI / 6);
+        const y = startY + pos.col * spacing;
+
+        balls.push({
+            id: ballColors[index].id,
+            x,
+            y,
+            vx: 0,
+            vy: 0,
+            pocketed: false,
+            type: index === 4 ? 'eight' : 'solid', // 9-ball treated specially
+            color: ballColors[index].color,
+            value: ballColors[index].id,
+        });
+    });
+
+    return balls;
+}
+
+export function createSnookerBalls(): Ball[] {
+    const balls: Ball[] = [];
+
+    // Cue ball
+    balls.push({
+        id: 0,
+        x: TABLE_WIDTH * 0.2,
+        y: TABLE_HEIGHT / 2,
+        vx: 0,
+        vy: 0,
+        pocketed: false,
+        type: 'cue',
+        color: '#ffffff',
+    });
+
+    // Color balls
+    const colorBalls = [
+        { id: 1, x: TABLE_WIDTH * 0.25, y: TABLE_HEIGHT / 2, color: '#FFD700', value: 2 }, // Yellow
+        { id: 2, x: TABLE_WIDTH * 0.25, y: TABLE_HEIGHT * 0.33, color: '#006400', value: 3 }, // Green
+        { id: 3, x: TABLE_WIDTH * 0.25, y: TABLE_HEIGHT * 0.67, color: '#8B4513', value: 4 }, // Brown
+        { id: 4, x: TABLE_WIDTH * 0.4, y: TABLE_HEIGHT / 2, color: '#0000FF', value: 5 }, // Blue
+        { id: 5, x: TABLE_WIDTH * 0.6, y: TABLE_HEIGHT / 2, color: '#FF69B4', value: 6 }, // Pink
+        { id: 6, x: TABLE_WIDTH * 0.85, y: TABLE_HEIGHT / 2, color: '#000000', value: 7 }, // Black
+    ];
+
+    colorBalls.forEach(ball => {
+        balls.push({
+            id: ball.id,
+            x: ball.x,
+            y: ball.y,
+            vx: 0,
+            vy: 0,
+            pocketed: false,
+            type: 'snooker-color',
+            color: ball.color,
+            value: ball.value,
+        });
+    });
+
+    // Red balls (triangle behind pink)
+    const startX = TABLE_WIDTH * 0.65;
+    const startY = TABLE_HEIGHT / 2;
+    const spacing = BALL_RADIUS * 2.05;
+
+    let redId = 10;
+    for (let row = 0; row < 5; row++) {
+        for (let col = 0; col <= row; col++) {
+            const x = startX + row * spacing * Math.cos(Math.PI / 6);
+            const y = startY + (col - row / 2) * spacing;
+
+            balls.push({
+                id: redId++,
+                x,
+                y,
+                vx: 0,
+                vy: 0,
+                pocketed: false,
+                type: 'snooker-red',
+                color: '#FF0000',
+                value: 1,
+            });
+        }
+    }
+
+    return balls;
+}
+
+export function updatePhysics(balls: Ball[]): { balls: Ball[]; pocketedBalls: Ball[] } {
+    const pocketedBalls: Ball[] = [];
+
+    // Update positions
+    balls = balls.map(ball => {
+        if (ball.pocketed) return ball;
+
+        let newX = ball.x + ball.vx;
+        let newY = ball.y + ball.vy;
+        let newVx = ball.vx * FRICTION;
+        let newVy = ball.vy * FRICTION;
+
+        // Wall collisions
+        if (newX - BALL_RADIUS < 0) {
+            newX = BALL_RADIUS;
+            newVx = -newVx * RESTITUTION;
+        } else if (newX + BALL_RADIUS > TABLE_WIDTH) {
+            newX = TABLE_WIDTH - BALL_RADIUS;
+            newVx = -newVx * RESTITUTION;
+        }
+
+        if (newY - BALL_RADIUS < 0) {
+            newY = BALL_RADIUS;
+            newVy = -newVy * RESTITUTION;
+        } else if (newY + BALL_RADIUS > TABLE_HEIGHT) {
+            newY = TABLE_HEIGHT - BALL_RADIUS;
+            newVy = -newVy * RESTITUTION;
+        }
+
+        // Stop very slow balls
+        if (Math.abs(newVx) < MIN_VELOCITY) newVx = 0;
+        if (Math.abs(newVy) < MIN_VELOCITY) newVy = 0;
+
+        return { ...ball, x: newX, y: newY, vx: newVx, vy: newVy };
+    });
+
+    // Ball-ball collisions
+    for (let i = 0; i < balls.length; i++) {
+        for (let j = i + 1; j < balls.length; j++) {
+            if (balls[i].pocketed || balls[j].pocketed) continue;
+
+            const dx = balls[j].x - balls[i].x;
+            const dy = balls[j].y - balls[i].y;
+            const dist = Math.sqrt(dx * dx + dy * dy);
+
+            if (dist < BALL_RADIUS * 2) {
+                // Collision detected
+                const nx = dx / dist;
+                const ny = dy / dist;
+
+                // Relative velocity
+                const dvx = balls[i].vx - balls[j].vx;
+                const dvy = balls[i].vy - balls[j].vy;
+                const dvn = dvx * nx + dvy * ny;
+
+                // Only resolve if balls are approaching
+                if (dvn > 0) {
+                    const impulse = dvn * RESTITUTION;
+
+                    balls[i] = {
+                        ...balls[i],
+                        vx: balls[i].vx - impulse * nx,
+                        vy: balls[i].vy - impulse * ny,
+                    };
+                    balls[j] = {
+                        ...balls[j],
+                        vx: balls[j].vx + impulse * nx,
+                        vy: balls[j].vy + impulse * ny,
+                    };
+                }
+
+                // Separate overlapping balls
+                const overlap = BALL_RADIUS * 2 - dist;
+                balls[i] = { ...balls[i], x: balls[i].x - overlap * nx / 2, y: balls[i].y - overlap * ny / 2 };
+                balls[j] = { ...balls[j], x: balls[j].x + overlap * nx / 2, y: balls[j].y + overlap * ny / 2 };
+            }
+        }
+    }
+
+    // Check for pocketing
+    balls = balls.map(ball => {
+        if (ball.pocketed) return ball;
+
+        for (const pocket of POCKETS) {
+            const dx = ball.x - pocket.x;
+            const dy = ball.y - pocket.y;
+            const dist = Math.sqrt(dx * dx + dy * dy);
+
+            if (dist < POCKET_RADIUS) {
+                pocketedBalls.push(ball);
+                return { ...ball, pocketed: true, vx: 0, vy: 0 };
+            }
+        }
+
+        return ball;
+    });
+
+    return { balls, pocketedBalls };
+}
+
+export function areBallsMoving(balls: Ball[]): boolean {
+    return balls.some(ball =>
+        !ball.pocketed && (Math.abs(ball.vx) > MIN_VELOCITY || Math.abs(ball.vy) > MIN_VELOCITY)
+    );
+}
+
+export function shootBall(balls: Ball[], angle: number, power: number): Ball[] {
+    const cueBall = balls.find(b => b.type === 'cue' && !b.pocketed);
+    if (!cueBall) return balls;
+
+    const velocity = power * 25; // Max velocity
+    const vx = Math.cos(angle) * velocity;
+    const vy = Math.sin(angle) * velocity;
+
+    return balls.map(ball =>
+        ball.id === cueBall.id ? { ...ball, vx, vy } : ball
+    );
+}
+
+export function respawnCueBall(balls: Ball[]): Ball[] {
+    return balls.map(ball =>
+        ball.type === 'cue'
+            ? { ...ball, x: TABLE_WIDTH * 0.25, y: TABLE_HEIGHT / 2, pocketed: false, vx: 0, vy: 0 }
+            : ball
+    );
+}
+
+export function ballsToBallStates(balls: Ball[]): BallState[] {
+    return balls.map(ball => ({
+        id: ball.id,
+        x: ball.x,
+        y: ball.y,
+        pocketed: ball.pocketed,
+        type: ball.type,
+        color: ball.color,
+        value: ball.value,
+    }));
+}
+
+export function ballStatesToBalls(states: BallState[]): Ball[] {
+    return states.map(state => ({
+        ...state,
+        vx: 0,
+        vy: 0,
+    }));
+}
+
+export function createInitialGameState(gameType: 'eight-ball' | 'nine-ball' | 'snooker'): GameState {
+    let balls: Ball[];
+
+    switch (gameType) {
+        case 'nine-ball':
+            balls = createNineBallBalls();
+            break;
+        case 'snooker':
+            balls = createSnookerBalls();
+            break;
+        default:
+            balls = createEightBallBalls();
+    }
+
+    return {
+        balls: ballsToBallStates(balls),
+        currentPlayer: 1,
+        player1Type: null,
+        player2Type: null,
+        gameType,
+        isBreak: true,
+        winner: null,
+        player1Score: 0,
+        player2Score: 0,
+    };
+}

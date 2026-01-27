@@ -1,0 +1,331 @@
+'use client';
+
+import React, { useRef, useEffect, useState, useCallback } from 'react';
+import { Ball, TABLE_WIDTH, TABLE_HEIGHT, BALL_RADIUS, POCKETS, POCKET_RADIUS, CUSHION_WIDTH } from '@/lib/physics';
+
+interface PoolTableProps {
+    balls: Ball[];
+    onShoot: (angle: number, power: number) => void;
+    canShoot: boolean;
+    currentPlayer: 1 | 2;
+    isMyTurn: boolean;
+}
+
+export default function PoolTable({ balls, onShoot, canShoot, currentPlayer, isMyTurn }: PoolTableProps) {
+    const canvasRef = useRef<HTMLCanvasElement>(null);
+    const [aimAngle, setAimAngle] = useState(0);
+    const [isDragging, setIsDragging] = useState(false);
+    const [dragStart, setDragStart] = useState({ x: 0, y: 0 });
+    const [power, setPower] = useState(0);
+
+    const scale = 1;
+    const offsetX = CUSHION_WIDTH;
+    const offsetY = CUSHION_WIDTH;
+
+    const getCueBall = useCallback(() => {
+        return balls.find(b => b.type === 'cue' && !b.pocketed);
+    }, [balls]);
+
+    const drawTable = useCallback((ctx: CanvasRenderingContext2D) => {
+        const totalWidth = TABLE_WIDTH + CUSHION_WIDTH * 2;
+        const totalHeight = TABLE_HEIGHT + CUSHION_WIDTH * 2;
+
+        // Outer frame (wood)
+        const woodGradient = ctx.createLinearGradient(0, 0, totalWidth, totalHeight);
+        woodGradient.addColorStop(0, '#8B4513');
+        woodGradient.addColorStop(0.3, '#A0522D');
+        woodGradient.addColorStop(0.5, '#CD853F');
+        woodGradient.addColorStop(0.7, '#A0522D');
+        woodGradient.addColorStop(1, '#8B4513');
+
+        ctx.fillStyle = woodGradient;
+        ctx.fillRect(0, 0, totalWidth, totalHeight);
+
+        // Inner cushions
+        ctx.fillStyle = '#2E8B57';
+        ctx.fillRect(CUSHION_WIDTH - 5, CUSHION_WIDTH - 5, TABLE_WIDTH + 10, TABLE_HEIGHT + 10);
+
+        // Table felt
+        const feltGradient = ctx.createRadialGradient(
+            totalWidth / 2, totalHeight / 2, 0,
+            totalWidth / 2, totalHeight / 2, TABLE_WIDTH / 2
+        );
+        feltGradient.addColorStop(0, '#228B22');
+        feltGradient.addColorStop(1, '#006400');
+
+        ctx.fillStyle = feltGradient;
+        ctx.fillRect(CUSHION_WIDTH, CUSHION_WIDTH, TABLE_WIDTH, TABLE_HEIGHT);
+
+        // Draw pocket holes
+        ctx.fillStyle = '#000000';
+        POCKETS.forEach(pocket => {
+            ctx.beginPath();
+            ctx.arc(
+                pocket.x + offsetX,
+                pocket.y + offsetY,
+                POCKET_RADIUS,
+                0,
+                Math.PI * 2
+            );
+            ctx.fill();
+
+            // Pocket rim
+            ctx.strokeStyle = '#1a1a1a';
+            ctx.lineWidth = 3;
+            ctx.stroke();
+        });
+
+        // Diamond markers on the rails
+        ctx.fillStyle = '#ffffff';
+        const diamondPositions = [0.25, 0.5, 0.75];
+
+        // Top and bottom rails
+        diamondPositions.forEach(pos => {
+            // Top
+            ctx.beginPath();
+            ctx.arc(offsetX + TABLE_WIDTH * pos, CUSHION_WIDTH / 2, 4, 0, Math.PI * 2);
+            ctx.fill();
+            // Bottom
+            ctx.beginPath();
+            ctx.arc(offsetX + TABLE_WIDTH * pos, TABLE_HEIGHT + CUSHION_WIDTH * 1.5, 4, 0, Math.PI * 2);
+            ctx.fill();
+        });
+
+        // Left and right rails
+        diamondPositions.forEach(pos => {
+            // Left
+            ctx.beginPath();
+            ctx.arc(CUSHION_WIDTH / 2, offsetY + TABLE_HEIGHT * pos, 4, 0, Math.PI * 2);
+            ctx.fill();
+            // Right
+            ctx.beginPath();
+            ctx.arc(TABLE_WIDTH + CUSHION_WIDTH * 1.5, offsetY + TABLE_HEIGHT * pos, 4, 0, Math.PI * 2);
+            ctx.fill();
+        });
+    }, [offsetX, offsetY]);
+
+    const drawBall = useCallback((ctx: CanvasRenderingContext2D, ball: Ball) => {
+        if (ball.pocketed) return;
+
+        const x = ball.x + offsetX;
+        const y = ball.y + offsetY;
+
+        // Ball shadow
+        ctx.beginPath();
+        ctx.arc(x + 2, y + 2, BALL_RADIUS, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.3)';
+        ctx.fill();
+
+        // Ball body
+        const gradient = ctx.createRadialGradient(
+            x - BALL_RADIUS / 3, y - BALL_RADIUS / 3, 0,
+            x, y, BALL_RADIUS
+        );
+
+        if (ball.type === 'cue') {
+            gradient.addColorStop(0, '#ffffff');
+            gradient.addColorStop(0.8, '#e0e0e0');
+            gradient.addColorStop(1, '#b0b0b0');
+        } else if (ball.type === 'stripe') {
+            gradient.addColorStop(0, '#ffffff');
+            gradient.addColorStop(0.3, '#ffffff');
+            gradient.addColorStop(0.31, ball.color);
+            gradient.addColorStop(0.69, ball.color);
+            gradient.addColorStop(0.7, '#ffffff');
+            gradient.addColorStop(1, '#e0e0e0');
+        } else {
+            gradient.addColorStop(0, lightenColor(ball.color, 40));
+            gradient.addColorStop(0.8, ball.color);
+            gradient.addColorStop(1, darkenColor(ball.color, 30));
+        }
+
+        ctx.beginPath();
+        ctx.arc(x, y, BALL_RADIUS, 0, Math.PI * 2);
+        ctx.fillStyle = gradient;
+        ctx.fill();
+
+        // Ball number
+        if (ball.type !== 'cue' && ball.id > 0 && ball.id <= 15) {
+            ctx.fillStyle = ball.type === 'stripe' ? '#ffffff' : '#ffffff';
+            ctx.beginPath();
+            ctx.arc(x, y, BALL_RADIUS * 0.45, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.fillStyle = '#000000';
+            ctx.font = `bold ${BALL_RADIUS * 0.7}px Arial`;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(ball.id.toString(), x, y + 1);
+        }
+
+        // Highlight
+        ctx.beginPath();
+        ctx.arc(x - BALL_RADIUS / 3, y - BALL_RADIUS / 3, BALL_RADIUS / 4, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.5)';
+        ctx.fill();
+    }, [offsetX, offsetY]);
+
+    const drawCue = useCallback((ctx: CanvasRenderingContext2D) => {
+        if (!canShoot || !isMyTurn) return;
+
+        const cueBall = getCueBall();
+        if (!cueBall) return;
+
+        const x = cueBall.x + offsetX;
+        const y = cueBall.y + offsetY;
+
+        // Aim line
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.5)';
+        ctx.lineWidth = 1;
+        ctx.setLineDash([5, 5]);
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.lineTo(
+            x + Math.cos(aimAngle) * 200,
+            y + Math.sin(aimAngle) * 200
+        );
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // Cue stick
+        const cueLength = 250;
+        const cueOffset = BALL_RADIUS + 10 + power * 50;
+
+        const cueStartX = x - Math.cos(aimAngle) * cueOffset;
+        const cueStartY = y - Math.sin(aimAngle) * cueOffset;
+        const cueEndX = cueStartX - Math.cos(aimAngle) * cueLength;
+        const cueEndY = cueStartY - Math.sin(aimAngle) * cueLength;
+
+        // Cue shadow
+        ctx.strokeStyle = 'rgba(0, 0, 0, 0.3)';
+        ctx.lineWidth = 10;
+        ctx.beginPath();
+        ctx.moveTo(cueStartX + 3, cueStartY + 3);
+        ctx.lineTo(cueEndX + 3, cueEndY + 3);
+        ctx.stroke();
+
+        // Cue body
+        const cueGradient = ctx.createLinearGradient(cueStartX, cueStartY, cueEndX, cueEndY);
+        cueGradient.addColorStop(0, '#ffe4b5');
+        cueGradient.addColorStop(0.1, '#deb887');
+        cueGradient.addColorStop(0.3, '#8b4513');
+        cueGradient.addColorStop(1, '#654321');
+
+        ctx.strokeStyle = cueGradient;
+        ctx.lineWidth = 8;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(cueStartX, cueStartY);
+        ctx.lineTo(cueEndX, cueEndY);
+        ctx.stroke();
+
+        // Cue tip
+        ctx.fillStyle = '#4169e1';
+        ctx.beginPath();
+        ctx.arc(cueStartX, cueStartY, 4, 0, Math.PI * 2);
+        ctx.fill();
+    }, [canShoot, isMyTurn, getCueBall, aimAngle, power, offsetX, offsetY]);
+
+    useEffect(() => {
+        const canvas = canvasRef.current;
+        if (!canvas) return;
+
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return;
+
+        // Clear
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+        // Draw table
+        drawTable(ctx);
+
+        // Draw balls
+        balls.forEach(ball => drawBall(ctx, ball));
+
+        // Draw cue
+        drawCue(ctx);
+
+    }, [balls, aimAngle, power, canShoot, isMyTurn, drawTable, drawBall, drawCue]);
+
+    const handleMouseMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
+        const canvas = canvasRef.current;
+        if (!canvas || !canShoot || !isMyTurn) return;
+
+        const rect = canvas.getBoundingClientRect();
+        const x = e.clientX - rect.left;
+        const y = e.clientY - rect.top;
+
+        const cueBall = getCueBall();
+        if (!cueBall) return;
+
+        const ballX = cueBall.x + offsetX;
+        const ballY = cueBall.y + offsetY;
+
+        if (isDragging) {
+            const dx = x - dragStart.x;
+            const dy = y - dragStart.y;
+            const dragDist = Math.sqrt(dx * dx + dy * dy);
+            setPower(Math.min(1, dragDist / 100));
+        } else {
+            setAimAngle(Math.atan2(y - ballY, x - ballX));
+        }
+    };
+
+    const handleMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
+        if (!canShoot || !isMyTurn) return;
+
+        const rect = canvasRef.current?.getBoundingClientRect();
+        if (!rect) return;
+
+        setIsDragging(true);
+        setDragStart({ x: e.clientX - rect.left, y: e.clientY - rect.top });
+        setPower(0);
+    };
+
+    const handleMouseUp = () => {
+        if (isDragging && power > 0.1 && canShoot && isMyTurn) {
+            onShoot(aimAngle, power);
+        }
+        setIsDragging(false);
+        setPower(0);
+    };
+
+    return (
+        <div className="relative">
+            <canvas
+                ref={canvasRef}
+                width={TABLE_WIDTH + CUSHION_WIDTH * 2}
+                height={TABLE_HEIGHT + CUSHION_WIDTH * 2}
+                onMouseMove={handleMouseMove}
+                onMouseDown={handleMouseDown}
+                onMouseUp={handleMouseUp}
+                onMouseLeave={handleMouseUp}
+                style={{ cursor: canShoot && isMyTurn ? 'crosshair' : 'default' }}
+                className="rounded-lg shadow-2xl"
+            />
+            {!canShoot && (
+                <div className="absolute inset-0 flex items-center justify-center bg-black/20 rounded-lg">
+                    <span className="text-white text-lg font-semibold animate-pulse">等待球停止...</span>
+                </div>
+            )}
+        </div>
+    );
+}
+
+function lightenColor(color: string, percent: number): string {
+    const num = parseInt(color.replace('#', ''), 16);
+    const amt = Math.round(2.55 * percent);
+    const R = Math.min(255, (num >> 16) + amt);
+    const G = Math.min(255, ((num >> 8) & 0x00FF) + amt);
+    const B = Math.min(255, (num & 0x0000FF) + amt);
+    return `#${(0x1000000 + R * 0x10000 + G * 0x100 + B).toString(16).slice(1)}`;
+}
+
+function darkenColor(color: string, percent: number): string {
+    const num = parseInt(color.replace('#', ''), 16);
+    const amt = Math.round(2.55 * percent);
+    const R = Math.max(0, (num >> 16) - amt);
+    const G = Math.max(0, ((num >> 8) & 0x00FF) - amt);
+    const B = Math.max(0, (num & 0x0000FF) - amt);
+    return `#${(0x1000000 + R * 0x10000 + G * 0x100 + B).toString(16).slice(1)}`;
+}

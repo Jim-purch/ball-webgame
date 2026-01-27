@@ -1,0 +1,185 @@
+'use client';
+
+import { useSearchParams, useRouter } from 'next/navigation';
+import { useState, useEffect, Suspense } from 'react';
+import dynamic from 'next/dynamic';
+import { useGame } from '@/hooks/useGame';
+import PowerBar from '@/components/PowerBar';
+import PlayerInfo from '@/components/PlayerInfo';
+import GameMenu from '@/components/GameMenu';
+import WinnerModal from '@/components/WinnerModal';
+
+// Dynamically import PoolTable to avoid SSR issues with canvas
+const PoolTable = dynamic(() => import('@/components/PoolTable'), {
+    ssr: false,
+    loading: () => (
+        <div className="w-[860px] h-[460px] bg-gray-800 rounded-lg flex items-center justify-center">
+            <span className="text-white animate-pulse">加载游戏...</span>
+        </div>
+    ),
+});
+
+function GameContent() {
+    const searchParams = useSearchParams();
+    const router = useRouter();
+
+    const gameType = (searchParams.get('type') || 'eight-ball') as 'eight-ball' | 'nine-ball' | 'snooker';
+    const mode = (searchParams.get('mode') || 'local') as 'local' | 'ai' | 'online';
+
+    const [menuOpen, setMenuOpen] = useState(false);
+    const [power, setPower] = useState(0);
+
+    const {
+        balls,
+        currentPlayer,
+        player1Type,
+        player2Type,
+        winner,
+        player1Score,
+        player2Score,
+        isMoving,
+        shoot,
+        restart,
+        canShoot,
+    } = useGame({
+        gameType,
+        mode,
+        aiDifficulty: 'medium',
+    });
+
+    const handleShoot = (angle: number, shotPower: number) => {
+        setPower(0);
+        shoot(angle, shotPower);
+    };
+
+    const gameTypeNames = {
+        'eight-ball': '8 球',
+        'nine-ball': '9 球',
+        'snooker': '斯诺克',
+    };
+
+    const getBallTypeLabel = (type: 'solids' | 'stripes' | null) => {
+        if (!type) return null;
+        return type === 'solids' ? '实心球' : '条纹球';
+    };
+
+    // Determine if it's player's turn in AI mode
+    const isMyTurn = mode === 'ai' ? currentPlayer === 1 : true;
+
+    return (
+        <main className="min-h-screen flex flex-col items-center justify-center p-4 md:p-8">
+            {/* Header */}
+            <div className="w-full max-w-[900px] flex items-center justify-between mb-4">
+                <div className="flex items-center gap-4">
+                    <button
+                        onClick={() => setMenuOpen(true)}
+                        className="p-2 bg-gray-700 hover:bg-gray-600 rounded-lg transition-colors"
+                    >
+                        <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 12h16M4 18h16" />
+                        </svg>
+                    </button>
+                    <h1 className="text-xl font-bold">{gameTypeNames[gameType]}</h1>
+                </div>
+
+                <div className="flex items-center gap-2">
+                    <span className={`px-3 py-1 rounded-full text-sm ${mode === 'local' ? 'bg-green-600' : mode === 'ai' ? 'bg-purple-600' : 'bg-blue-600'
+                        }`}>
+                        {mode === 'local' ? '本地对战' : mode === 'ai' ? 'AI 对战' : '在线联机'}
+                    </span>
+                </div>
+            </div>
+
+            {/* Player Info Row */}
+            <div className="w-full max-w-[900px] flex justify-between mb-4">
+                <PlayerInfo
+                    playerNumber={1}
+                    playerName="玩家 1"
+                    ballType={player1Type}
+                    score={player1Score}
+                    isCurrentTurn={currentPlayer === 1}
+                />
+                <PlayerInfo
+                    playerNumber={2}
+                    playerName={mode === 'ai' ? 'AI 对手' : '玩家 2'}
+                    ballType={player2Type}
+                    score={player2Score}
+                    isCurrentTurn={currentPlayer === 2}
+                    isAI={mode === 'ai'}
+                />
+            </div>
+
+            {/* Game Table */}
+            <div className="relative">
+                <PoolTable
+                    balls={balls}
+                    onShoot={handleShoot}
+                    canShoot={canShoot}
+                    currentPlayer={currentPlayer}
+                    isMyTurn={isMyTurn}
+                />
+            </div>
+
+            {/* Bottom HUD */}
+            <div className="w-full max-w-[900px] mt-4 flex items-center justify-between">
+                <div className="flex items-center gap-4">
+                    {(player1Type || player2Type) && (
+                        <div className="text-sm text-gray-400">
+                            你的目标: <span className="text-white font-medium">
+                                {getBallTypeLabel(currentPlayer === 1 ? player1Type : player2Type) || '未确定'}
+                            </span>
+                        </div>
+                    )}
+                </div>
+
+                <PowerBar power={power} />
+
+                <button
+                    onClick={() => setMenuOpen(true)}
+                    className="btn-secondary px-4 py-2 text-sm"
+                >
+                    菜单
+                </button>
+            </div>
+
+            {/* Instructions */}
+            <div className="mt-6 text-center text-gray-500 text-sm">
+                <p>🎯 移动鼠标瞄准 | 🖱️ 按住并拖拽蓄力 | ✋ 松开击球</p>
+            </div>
+
+            {/* Modals */}
+            <GameMenu
+                isOpen={menuOpen}
+                onClose={() => setMenuOpen(false)}
+                onRestart={() => {
+                    restart();
+                    setMenuOpen(false);
+                }}
+                onQuit={() => router.push('/')}
+                gameType={gameType}
+            />
+
+            {winner && (
+                <WinnerModal
+                    winner={winner}
+                    player1Name="玩家 1"
+                    player2Name={mode === 'ai' ? 'AI 对手' : '玩家 2'}
+                    onPlayAgain={restart}
+                    onQuit={() => router.push('/')}
+                />
+            )}
+        </main>
+    );
+}
+
+export default function GamePage() {
+    return (
+        <Suspense fallback={
+            <div className="min-h-screen flex items-center justify-center">
+                <span className="text-white animate-pulse text-xl">加载中...</span>
+            </div>
+        }>
+            <GameContent />
+        </Suspense>
+    );
+}
