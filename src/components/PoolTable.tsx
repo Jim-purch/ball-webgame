@@ -604,13 +604,27 @@ export default function PoolTable({
 
     }, [balls, aimAngle, power, canShoot, isMyTurn, drawTable, drawBall, drawCue, ballInHand, mousePos, drawBallInHandPreview]);
 
-    const handleMouseMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    const getCanvasCoords = (clientX: number, clientY: number) => {
         const canvas = canvasRef.current;
-        if (!canvas) return;
+        if (!canvas) return null;
 
         const rect = canvas.getBoundingClientRect();
-        const x = e.clientX - rect.left - offsetX;
-        const y = e.clientY - rect.top - offsetY;
+        if (rect.width === 0 || rect.height === 0) return null;
+
+        const scaleX = canvas.width / rect.width;
+        const scaleY = canvas.height / rect.height;
+        return {
+            canvasX: (clientX - rect.left) * scaleX,
+            canvasY: (clientY - rect.top) * scaleY,
+        };
+    };
+
+    const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+        const coords = getCanvasCoords(e.clientX, e.clientY);
+        if (!coords) return;
+
+        const x = coords.canvasX - offsetX;
+        const y = coords.canvasY - offsetY;
 
         setMousePos({ x, y });
 
@@ -623,8 +637,8 @@ export default function PoolTable({
         const ballY = cueBall.y;
 
         if (isDragging) {
-            const dx = (e.clientX - rect.left) - dragStart.x;
-            const dy = (e.clientY - rect.top) - dragStart.y;
+            const dx = coords.canvasX - dragStart.x;
+            const dy = coords.canvasY - dragStart.y;
             const dragDist = Math.sqrt(dx * dx + dy * dy);
             const newPower = Math.min(1, dragDist / 100);
             setPower(newPower);
@@ -634,15 +648,15 @@ export default function PoolTable({
         }
     };
 
-    const handleMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
         // Ignore right-click
         if (e.button === 2) return;
 
-        const rect = canvasRef.current?.getBoundingClientRect();
-        if (!rect) return;
+        const coords = getCanvasCoords(e.clientX, e.clientY);
+        if (!coords) return;
 
-        const clickX = e.clientX - rect.left - offsetX;
-        const clickY = e.clientY - rect.top - offsetY;
+        const clickX = coords.canvasX - offsetX;
+        const clickY = coords.canvasY - offsetY;
 
         // Handle ball-in-hand placement
         if (ballInHand && onPlaceCueBall && isMyTurn) {
@@ -663,11 +677,11 @@ export default function PoolTable({
         }
 
         setIsDragging(true);
-        setDragStart({ x: e.clientX - rect.left, y: e.clientY - rect.top });
+        setDragStart({ x: coords.canvasX, y: coords.canvasY });
         setPower(0);
     };
 
-    const handleMouseUp = () => {
+    const handlePointerUp = () => {
         if (isDragging && power > 0.1 && canShoot && isMyTurn) {
             onShoot(aimAngle, power);
         }
@@ -687,8 +701,8 @@ export default function PoolTable({
         }
     };
 
-    // Separate mouse leave handler - only cancel drag, don't reset power or trigger shot
-    const handleMouseLeave = () => {
+    // Separate pointer leave handler - only cancel drag, don't reset power or trigger shot
+    const handlePointerLeave = () => {
         if (isDragging) {
             // Cancel the drag but preserve the power setting from PowerBar
             setIsDragging(false);
@@ -719,19 +733,19 @@ export default function PoolTable({
     }, [handleWheel]);
 
     return (
-        <div className="relative">
+        <div className="relative max-w-full">
             <canvas
                 ref={canvasRef}
                 width={tableWidth + cushionWidth * 2}
                 height={tableHeight + cushionWidth * 2}
-                onMouseMove={handleMouseMove}
-                onMouseDown={handleMouseDown}
-                onMouseUp={handleMouseUp}
-                onMouseLeave={handleMouseLeave}
+                onPointerMove={handlePointerMove}
+                onPointerDown={handlePointerDown}
+                onPointerUp={handlePointerUp}
+                onPointerLeave={handlePointerLeave}
                 onContextMenu={handleContextMenu}
 
                 style={{ cursor: ballInHand ? 'pointer' : (canShoot && isMyTurn ? 'crosshair' : 'default') }}
-                className="rounded-lg shadow-2xl"
+                className="block max-w-full h-auto rounded-lg shadow-2xl touch-none"
             />
             {!canShoot && !ballInHand && (
                 <div className="absolute inset-0 flex items-center justify-center bg-black/20 rounded-lg">

@@ -26,7 +26,7 @@ import {
 const PoolTable = dynamic(() => import('@/components/PoolTable'), {
     ssr: false,
     loading: () => (
-        <div className="w-[860px] h-[460px] bg-gray-800 rounded-lg flex items-center justify-center">
+        <div className="w-full max-w-[860px] aspect-[860/460] bg-gray-800 rounded-lg flex items-center justify-center">
             <span className="text-white animate-pulse">加载游戏...</span>
         </div>
     ),
@@ -294,26 +294,28 @@ function GameContent() {
 
             {/* Rule Selection Overlay */}
             {isConfiguring && ruleSet && (
-                <div className="fixed inset-0 z-50 bg-black/80 flex flex-col items-center justify-center p-4">
-                    <div className="mb-6 text-2xl font-bold text-white">
-                        {gameTypeNames[gameType]} - 选择规则
-                    </div>
+                <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
+                    <div className="w-full max-w-md max-h-[90vh] overflow-y-auto flex flex-col items-center py-2">
+                        <div className="mb-4 text-2xl font-bold text-white text-center shrink-0">
+                            {gameTypeNames[gameType]} - 选择规则
+                        </div>
 
-                    <RuleSelector
-                        gameType={gameType}
-                        currentRuleSetId={ruleSet.id}
-                        onSelect={(newRuleSet) => setRuleSet(newRuleSet)}
-                    />
+                        <RuleSelector
+                            gameType={gameType}
+                            currentRuleSetId={ruleSet.id}
+                            onSelect={(newRuleSet) => setRuleSet(newRuleSet)}
+                        />
 
-                    <button
-                        onClick={() => setIsConfiguring(false)}
-                        className="mt-8 px-8 py-3 bg-green-600 hover:bg-green-500 text-white font-bold rounded-full text-lg shadow-lg hover:shadow-xl transition-all transform hover:scale-105"
-                    >
-                        开始游戏
-                    </button>
+                        <button
+                            onClick={() => setIsConfiguring(false)}
+                            className="mt-6 px-8 py-3 bg-green-600 hover:bg-green-500 text-white font-bold rounded-full text-lg shadow-lg hover:shadow-xl transition-all transform hover:scale-105 shrink-0"
+                        >
+                            开始游戏
+                        </button>
 
-                    <div className="mt-4 text-gray-400 text-sm">
-                        选择适合您的规则变体
+                        <div className="mt-3 text-gray-400 text-sm shrink-0">
+                            选择适合您的规则变体
+                        </div>
                     </div>
                 </div>
             )}
@@ -338,7 +340,7 @@ function GameContent() {
             </div>
 
             {/* Game Table */}
-            <div className="relative flex gap-4">
+            <div className="w-full max-w-[1100px] relative flex flex-col lg:flex-row items-center lg:items-start justify-center gap-4">
                 <PoolTable
                     balls={balls}
                     onShoot={handleShoot}
@@ -363,7 +365,7 @@ function GameContent() {
             </div>
 
             {/* Bottom HUD */}
-            <div className="w-full max-w-[1100px] mt-4 flex items-center justify-between gap-4">
+            <div className="w-full max-w-[1100px] mt-4 flex flex-wrap items-center justify-between gap-4">
                 <SpinControl
                     spin={spin}
                     onSpinChange={setSpin}
