@@ -1,7 +1,7 @@
 'use client';
 
 import { useSearchParams, useRouter } from 'next/navigation';
-import { useState, useEffect, Suspense } from 'react';
+import { useState, useEffect, useRef, useCallback, Suspense } from 'react';
 import dynamic from 'next/dynamic';
 import { useGame } from '@/hooks/useGame';
 import PowerBar from '@/components/PowerBar';
@@ -12,6 +12,15 @@ import Scoreboard from '@/components/Scoreboard';
 import SpinControl from '@/components/SpinControl';
 import { RuleSelector } from '@/components/RuleSelector';
 import { RuleSet, getDefaultRuleSet } from '@/lib/rules';
+import { GameState, isSupabaseConfigured } from '@/lib/supabase';
+import {
+    getRoom,
+    getPlayerId,
+    subscribeToRoom,
+    unsubscribeFromRoom,
+    updateGameState,
+    endGame,
+} from '@/lib/multiplayer';
 
 // Dynamically import PoolTable to avoid SSR issues with canvas
 const PoolTable = dynamic(() => import('@/components/PoolTable'), {
@@ -29,14 +38,23 @@ function GameContent() {
 
     const gameType = (searchParams.get('type') || 'eight-ball') as 'eight-ball' | 'nine-ball' | 'snooker';
     const mode = (searchParams.get('mode') || 'local') as 'local' | 'ai' | 'online';
+    const roomId = searchParams.get('room');
 
     const [menuOpen, setMenuOpen] = useState(false);
     const [power, setPower] = useState(0.5);
     const [spin, setSpin] = useState({ x: 0, y: 0 });
 
-    // Rule configuration state
+    // Rule configuration state (skipped in online mode so both clients stay synchronized)
     const [ruleSet, setRuleSet] = useState<RuleSet | null>(null);
-    const [isConfiguring, setIsConfiguring] = useState(true);
+    const [isConfiguring, setIsConfiguring] = useState(mode !== 'online');
+
+    // Online multiplayer state
+    const [localPlayer, setLocalPlayer] = useState<1 | 2>(1);
+    const [remoteState, setRemoteState] = useState<GameState | undefined>(undefined);
+    const [onlineLoading, setOnlineLoading] = useState(mode === 'online' && isSupabaseConfigured && Boolean(roomId));
+    const [onlineError, setOnlineError] = useState('');
+    const lastSyncedStateRef = useRef<string>('');
+    const roomReadyRef = useRef(false);
 
     // Initialize default rules on mount to avoid hydration mismatch
     useEffect(() => {
@@ -44,6 +62,65 @@ function GameContent() {
             setRuleSet(getDefaultRuleSet(gameType));
         }
     }, [gameType, ruleSet]);
+
+    // Load and subscribe to online room state
+    useEffect(() => {
+        if (mode !== 'online' || !isSupabaseConfigured || !roomId) return;
+
+        let isCancelled = false;
+
+        const initRoom = async () => {
+            setOnlineLoading(true);
+            setOnlineError('');
+            const room = await getRoom(roomId);
+            if (isCancelled) return;
+
+            if (!room) {
+                setOnlineError('未找到该联机房间，可能已过期或不存在。');
+                setOnlineLoading(false);
+                return;
+            }
+
+            const playerId = getPlayerId();
+            setLocalPlayer(room.host_id === playerId ? 1 : 2);
+
+            if (room.game_state && room.game_state.balls?.length > 0) {
+                lastSyncedStateRef.current = JSON.stringify(room.game_state);
+                setRemoteState(room.game_state);
+            }
+            roomReadyRef.current = true;
+            setOnlineLoading(false);
+        };
+
+        initRoom();
+
+        const channel = subscribeToRoom(roomId, (incomingState) => {
+            if (isCancelled || !incomingState?.balls?.length) return;
+            const serialized = JSON.stringify(incomingState);
+            if (serialized === lastSyncedStateRef.current) return;
+            lastSyncedStateRef.current = serialized;
+            setRemoteState(incomingState);
+        });
+
+        return () => {
+            isCancelled = true;
+            roomReadyRef.current = false;
+            unsubscribeFromRoom(channel);
+        };
+    }, [mode, roomId]);
+
+    const handleOnlineStateChange = useCallback((state: GameState) => {
+        if (mode !== 'online' || !isSupabaseConfigured || !roomId || !roomReadyRef.current) return;
+
+        const serialized = JSON.stringify(state);
+        if (serialized === lastSyncedStateRef.current) return;
+        lastSyncedStateRef.current = serialized;
+
+        void updateGameState(roomId, state);
+        if (state.winner) {
+            void endGame(roomId, state.winner);
+        }
+    }, [mode, roomId]);
 
     const {
         balls,
@@ -53,7 +130,6 @@ function GameContent() {
         winner,
         player1Score,
         player2Score,
-        isMoving,
         player1PocketedBalls,
         player2PocketedBalls,
         ballInHand,
@@ -67,6 +143,8 @@ function GameContent() {
         mode,
         aiDifficulty: 'medium',
         ruleSet: ruleSet || undefined,
+        initialState: mode === 'online' ? remoteState : undefined,
+        onStateChange: mode === 'online' ? handleOnlineStateChange : undefined,
     });
 
     const handleShoot = (angle: number, shotPower: number) => {
@@ -127,8 +205,68 @@ function GameContent() {
         return type === 'solids' ? '实心球' : '条纹球';
     };
 
-    // Determine if it's player's turn in AI mode
-    const isMyTurn = mode === 'ai' ? currentPlayer === 1 : true;
+    // Graceful fallback if someone navigates directly to online mode without Supabase configured
+    if (mode === 'online' && (!isSupabaseConfigured || !roomId || onlineError)) {
+        return (
+            <main className="min-h-screen flex flex-col items-center justify-center p-8">
+                <div className="game-card max-w-md w-full text-center space-y-5">
+                    <div className="text-4xl">{!isSupabaseConfigured ? '⚙️' : '🌐'}</div>
+                    <h1 className="text-2xl font-bold">
+                        {!isSupabaseConfigured ? '在线联机需要配置 Supabase' : '无法进入在线房间'}
+                    </h1>
+                    <p className="text-gray-400 text-sm leading-relaxed">
+                        {!isSupabaseConfigured
+                            ? '当前环境尚未配置 Supabase 环境变量。你可以立即体验无需配置的本地双人或 AI 对战模式。'
+                            : onlineError || '缺少有效的房间参数，请先从联机大厅创建或加入房间。'}
+                    </p>
+                    <div className="space-y-3 pt-2">
+                        <button
+                            onClick={() => router.push(`/game?type=${gameType}&mode=ai`)}
+                            className="btn-primary w-full"
+                        >
+                            🤖 立即开始 AI 对战
+                        </button>
+                        <button
+                            onClick={() => router.push(`/game?type=${gameType}&mode=local`)}
+                            className="btn-secondary w-full"
+                        >
+                            👥 立即开始本地双人
+                        </button>
+                        <button
+                            onClick={() => router.push('/')}
+                            className="w-full py-2 text-sm text-gray-400 hover:text-white transition-colors"
+                        >
+                            返回首页
+                        </button>
+                    </div>
+                </div>
+            </main>
+        );
+    }
+
+    if (onlineLoading) {
+        return (
+            <main className="min-h-screen flex items-center justify-center">
+                <span className="text-white animate-pulse text-xl">正在连接在线房间...</span>
+            </main>
+        );
+    }
+
+    // Determine if it's the local player's turn
+    const isMyTurn =
+        mode === 'online'
+            ? currentPlayer === localPlayer
+            : mode === 'ai'
+                ? currentPlayer === 1
+                : true;
+
+    const player1Label = mode === 'online' ? (localPlayer === 1 ? '玩家 1 (你)' : '玩家 1 (对手)') : '玩家 1';
+    const player2Label =
+        mode === 'ai'
+            ? 'AI 对手'
+            : mode === 'online'
+                ? (localPlayer === 2 ? '玩家 2 (你)' : '玩家 2 (对手)')
+                : '玩家 2';
 
     return (
         <main className="min-h-screen flex flex-col items-center justify-center p-4 md:p-8">
@@ -184,14 +322,14 @@ function GameContent() {
             <div className="w-full max-w-[900px] flex justify-between mb-4">
                 <PlayerInfo
                     playerNumber={1}
-                    playerName="玩家 1"
+                    playerName={player1Label}
                     ballType={player1Type}
                     score={player1Score}
                     isCurrentTurn={currentPlayer === 1}
                 />
                 <PlayerInfo
                     playerNumber={2}
-                    playerName={mode === 'ai' ? 'AI 对手' : '玩家 2'}
+                    playerName={player2Label}
                     ballType={player2Type}
                     score={player2Score}
                     isCurrentTurn={currentPlayer === 2}
@@ -218,8 +356,8 @@ function GameContent() {
                 <Scoreboard
                     player1PocketedBalls={player1PocketedBalls}
                     player2PocketedBalls={player2PocketedBalls}
-                    player1Name="玩家 1"
-                    player2Name={mode === 'ai' ? 'AI 对手' : '玩家 2'}
+                    player1Name={player1Label}
+                    player2Name={player2Label}
                     isAI={mode === 'ai'}
                 />
             </div>
@@ -272,8 +410,8 @@ function GameContent() {
             {winner && (
                 <WinnerModal
                     winner={winner}
-                    player1Name="玩家 1"
-                    player2Name={mode === 'ai' ? 'AI 对手' : '玩家 2'}
+                    player1Name={player1Label}
+                    player2Name={player2Label}
                     onPlayAgain={restart}
                     onQuit={() => router.push('/')}
                 />

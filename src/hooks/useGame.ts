@@ -181,8 +181,6 @@ export function useGame({
                     }, 100);
                     setIsMoving(false);
                     return newBalls;
-                    setIsMoving(false);
-                    return newBalls;
                 }
 
                 return newBalls;
@@ -758,9 +756,9 @@ export function useGame({
         return () => clearTimeout(timer);
     }, [mode, currentPlayer, isMoving, winner, balls, player2Type, gameType, isBreak, aiDifficulty, shoot, ballInHand, placeCueBall]);
 
-    // Sync state changes
+    // Sync state changes (only when balls are stationary to avoid flooding realtime updates)
     useEffect(() => {
-        if (!onStateChange) return;
+        if (!onStateChange || isMoving || balls.length === 0) return;
 
         const state: GameState = {
             balls: ballsToBallStates(balls),
@@ -775,7 +773,7 @@ export function useGame({
         };
 
         onStateChange(state);
-    }, [balls, currentPlayer, player1Type, player2Type, gameType, isBreak, winner, player1Score, player2Score, onStateChange]);
+    }, [balls, currentPlayer, player1Type, player2Type, gameType, isBreak, winner, player1Score, player2Score, isMoving, onStateChange]);
 
     return {
         balls,

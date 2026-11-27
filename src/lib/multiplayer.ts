@@ -12,6 +12,8 @@ export function generateRoomCode(): string {
 }
 
 export async function createRoom(hostId: string, initialState: GameState): Promise<GameRoom | null> {
+    if (!supabase) return null;
+
     const roomCode = generateRoomCode();
 
     const { data, error } = await supabase
@@ -34,6 +36,8 @@ export async function createRoom(hostId: string, initialState: GameState): Promi
 }
 
 export async function joinRoom(roomCode: string, guestId: string): Promise<GameRoom | null> {
+    if (!supabase) return null;
+
     // First find the room
     const { data: room, error: findError } = await supabase
         .from('game_rooms')
@@ -67,6 +71,8 @@ export async function joinRoom(roomCode: string, guestId: string): Promise<GameR
 }
 
 export async function updateGameState(roomId: string, gameState: GameState): Promise<boolean> {
+    if (!supabase) return false;
+
     const { error } = await supabase
         .from('game_rooms')
         .update({ game_state: gameState })
@@ -81,6 +87,8 @@ export async function updateGameState(roomId: string, gameState: GameState): Pro
 }
 
 export async function getRoom(roomId: string): Promise<GameRoom | null> {
+    if (!supabase) return null;
+
     const { data, error } = await supabase
         .from('game_rooms')
         .select()
@@ -98,7 +106,9 @@ export async function getRoom(roomId: string): Promise<GameRoom | null> {
 export function subscribeToRoom(
     roomId: string,
     onUpdate: (gameState: GameState) => void
-): RealtimeChannel {
+): RealtimeChannel | null {
+    if (!supabase) return null;
+
     const channel = supabase
         .channel(`room:${roomId}`)
         .on(
@@ -111,7 +121,9 @@ export function subscribeToRoom(
             },
             (payload) => {
                 const newState = (payload.new as GameRoom).game_state;
-                onUpdate(newState);
+                if (newState) {
+                    onUpdate(newState);
+                }
             }
         )
         .subscribe();
@@ -119,7 +131,33 @@ export function subscribeToRoom(
     return channel;
 }
 
-export function unsubscribeFromRoom(channel: RealtimeChannel): void {
+export function subscribeToRoomRecord(
+    roomId: string,
+    onRoomUpdate: (room: GameRoom) => void
+): RealtimeChannel | null {
+    if (!supabase) return null;
+
+    const channel = supabase
+        .channel(`room-record:${roomId}`)
+        .on(
+            'postgres_changes',
+            {
+                event: 'UPDATE',
+                schema: 'public',
+                table: 'game_rooms',
+                filter: `id=eq.${roomId}`,
+            },
+            (payload) => {
+                onRoomUpdate(payload.new as GameRoom);
+            }
+        )
+        .subscribe();
+
+    return channel;
+}
+
+export function unsubscribeFromRoom(channel: RealtimeChannel | null): void {
+    if (!supabase || !channel) return;
     supabase.removeChannel(channel);
 }
 
@@ -134,7 +172,9 @@ export function getPlayerId(): string {
     return playerId;
 }
 
-export async function endGame(roomId: string, winner: 1 | 2): Promise<boolean> {
+export async function endGame(roomId: string, _winner: 1 | 2): Promise<boolean> {
+    if (!supabase) return false;
+
     const { error } = await supabase
         .from('game_rooms')
         .update({ status: 'finished' })
